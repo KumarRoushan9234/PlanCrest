@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { Link } from "react-router-dom";
-import { ExternalLink, Send } from "lucide-react";
+import { Send } from "lucide-react";
 import { integrationsApi } from "../../services/integrationsApi";
-import { Button, Field, Modal, Skeleton } from "../ui";
+import { Button, EmptyState, Field, Modal, Skeleton } from "../ui";
 import ProviderIcon from "./ProviderIcon";
 import { useAsync, useConnectorActions } from "./panelKit";
 
@@ -101,18 +101,16 @@ export default function SendToModal({ open, onClose, task, workspaceId, onSent }
   const active = available.find((p) => p.id === provider);
 
   return (
-    <Modal open={open} onClose={onClose} title="Send task to…">
+    <Modal open={open} onClose={onClose} title="Send task to">
       {!catalog ? (
         <Skeleton h={80} />
       ) : available.length === 0 ? (
-        <p className="pc-muted" style={{ margin: 0 }}>
-          Connect GitHub, Jira or Trello first, then you can send tasks there. <Link to="/integrations" onClick={onClose} className="pc-link">Open integrations</Link>
-        </p>
+        <EmptyState title="Connect GitHub, Jira or Trello first" action={<Link to="/integrations" onClick={onClose} className="pc-btn primary">Integrations</Link>} />
       ) : (
         <>
           <div className="pc-chips">
             {available.map((p) => (
-              <button key={p.id} className={`pc-chip ${provider === p.id ? "on" : ""}`} onClick={() => setProvider(p.id)}>
+              <button key={p.id} type="button" aria-pressed={provider === p.id} className={`pc-chip ${provider === p.id ? "on" : ""}`} onClick={() => setProvider(p.id)}>
                 <ProviderIcon id={p.id} size={18} /> {p.name}
               </button>
             ))}
@@ -130,7 +128,6 @@ export default function SendToModal({ open, onClose, task, workspaceId, onSent }
               }}
             />
           )}
-          {!active && <p className="pc-dim" style={{ margin: 0, fontSize: 12.5 }}><ExternalLink size={11} style={{ display: "inline" }} /> Pick a destination above.</p>}
         </>
       )}
     </Modal>

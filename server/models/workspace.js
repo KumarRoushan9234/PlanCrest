@@ -44,17 +44,8 @@ const workspaceSchema = new Schema(
         canInviteMembers: { type: Boolean, default: true },
         canManageBilling: { type: Boolean, default: false },
       },
-      // Feature Controls - Owner and Admin can toggle these
-      features: {
-        chat: { type: Boolean, default: true },
-        documentation: { type: Boolean, default: true },
-        timeTracking: { type: Boolean, default: true },
-        clientPortal: { type: Boolean, default: true },
-        integrations: { type: Boolean, default: true },
-        analytics: { type: Boolean, default: true },
-        fileStorage: { type: Boolean, default: true },
-        customFields: { type: Boolean, default: true },
-      },
+      // Feature keys (utils/features.js) this workspace has switched off
+      disabledFeatures: [String],
       // Admin-specific feature controls (Owner can toggle for Admins)
       adminPermissions: {
         canCreateProjects: { type: Boolean, default: true },
@@ -93,120 +84,6 @@ const workspaceSchema = new Schema(
         accentColor: { type: String, default: "#8b5cf6" },
         logo: { type: String, default: null },
       },
-    },
-    // Workspace-level integrations
-    integrations: {
-      github: {
-        enabled: { type: Boolean, default: false },
-        organizationId: { type: String },
-        accessToken: { type: String },
-        webhookSecret: { type: String },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      gitlab: {
-        enabled: { type: Boolean, default: false },
-        groupId: { type: String },
-        accessToken: { type: String },
-        webhookSecret: { type: String },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      googleWorkspace: {
-        enabled: { type: Boolean, default: false },
-        domain: { type: String },
-        clientId: { type: String },
-        clientSecret: { type: String },
-        accessToken: { type: String },
-        refreshToken: { type: String },
-        services: {
-          drive: { type: Boolean, default: false },
-          calendar: { type: Boolean, default: false },
-          meet: { type: Boolean, default: false },
-        },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      slack: {
-        enabled: { type: Boolean, default: false },
-        workspaceId: { type: String },
-        teamId: { type: String },
-        accessToken: { type: String },
-        botToken: { type: String },
-        webhookUrl: { type: String },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      figma: {
-        enabled: { type: Boolean, default: false },
-        teamId: { type: String },
-        accessToken: { type: String },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      cloudStorage: {
-        provider: { 
-          type: String, 
-          enum: ["aws_s3", "google_cloud", "azure", "dropbox"],
-        },
-        enabled: { type: Boolean, default: false },
-        bucketName: { type: String },
-        region: { type: String },
-        accessKey: { type: String },
-        secretKey: { type: String },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      cicd: {
-        provider: { 
-          type: String, 
-          enum: ["github_actions", "gitlab_ci", "jenkins", "circleci"],
-        },
-        enabled: { type: Boolean, default: false },
-        webhookUrl: { type: String },
-        apiToken: { type: String },
-        connectedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        connectedAt: { type: Date },
-      },
-      communication: {
-        zoom: {
-          enabled: { type: Boolean, default: false },
-          accountId: { type: String },
-          clientId: { type: String },
-          clientSecret: { type: String },
-          accessToken: { type: String },
-          refreshToken: { type: String },
-        },
-        googleMeet: {
-          enabled: { type: Boolean, default: false },
-          // Uses Google Workspace integration
-          linkedToWorkspace: { type: Boolean, default: false },
-        },
-      },
-    },
-    billing: {
-      plan: {
-        type: String,
-        enum: ["free", "pro", "business", "enterprise"],
-        default: "free",
-      },
-      memberLimit: { type: Number, default: 5 },
-      projectLimit: { type: Number, default: 3 },
-      storageLimit: { type: Number, default: 5000 }, // MB
-      billingCycle: {
-        type: String,
-        enum: ["monthly", "yearly"],
-        default: "monthly",
-      },
-      nextBillingDate: { type: Date },
-      stripeCustomerId: { type: String },
-      stripeSubscriptionId: { type: String },
-    },
-    // Analytics settings
-    analytics: {
-      enabled: { type: Boolean, default: true },
-      trackingEnabled: { type: Boolean, default: true },
-      reportsEnabled: { type: Boolean, default: true },
     },
     // Calendar settings
     calendarSettings: {

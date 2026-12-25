@@ -18,7 +18,7 @@ export const getWorkspaceAccess = async (workspaceId, userId) => {
   if (!workspaceId || !mongoose.Types.ObjectId.isValid(workspaceId)) {
     throw new HttpError(400, "A valid workspace is required");
   }
-  const workspace = await Workspace.findById(workspaceId).select("owner name").lean();
+  const workspace = await Workspace.findById(workspaceId).select("owner name settings.disabledFeatures").lean();
   if (!workspace) throw new HttpError(404, "Workspace not found");
 
   const isOwner = String(workspace.owner) === String(userId);

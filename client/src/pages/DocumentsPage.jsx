@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { Archive, CloudOff, Code2, Download, Eye, File, FileText, Image as ImageIcon, LayoutGrid, List, MoreHorizontal, Pencil, Share2, Trash2, Upload } from "lucide-react";
+import { Archive, Code2, Download, Eye, File, FileText, Image as ImageIcon, LayoutGrid, List, MoreHorizontal, Pencil, Share2, Trash2, Upload } from "lucide-react";
 import { Layout } from "../components/common-afterauth";
 import { useAuth } from "../contexts/AuthContext";
 import { useProject } from "../contexts/ProjectContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { uploadService } from "../services";
+import { buildDownloadUrl, fileSize } from "../utils/fileUtils";
 import { DocumentPreviewModal, DocumentRenameModal, DocumentShareModal } from "../components/documents/DocumentModals";
-import { Avatar, Badge, Banner, Button, Card, EmptyState, Menu, PageHead, Progress, SearchBox, Seg, Skeleton, formatDate } from "../components/ui";
+import { Avatar, Badge, Button, Card, EmptyState, Menu, PageHead, Progress, SearchBox, Seg, Skeleton, confirm, formatDate } from "../components/ui";
 
 const TYPES = [
   { value: "all", label: "All" },
@@ -27,22 +28,15 @@ const kindOf = (d) => {
 
 const iconOf = (d) => ({ image: ImageIcon, pdf: FileText, doc: FileText, other: /zip/.test(d.mimeType || "") ? Archive : /(json|code|javascript)/.test(d.mimeType || "") ? Code2 : File })[kindOf(d)];
 
-const size = (bytes = 0) => {
-  if (!bytes) return "–";
-  const units = ["B", "KB", "MB", "GB"];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-  return `${(bytes / 1024 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
-};
-
 function RowMenu({ doc, canEdit, onPreview, onShare, onRename, onDelete }) {
   const [open, setOpen] = useState(false);
   return (
-    <span style={{ position: "relative", display: "inline-block" }} onClick={(e) => e.stopPropagation()}>
+    <span className="pc-menubtn" onClick={(e) => e.stopPropagation()}>
       <button className="pc-btn ghost icon sm" onClick={() => setOpen((o) => !o)} aria-label={`Actions for ${doc.originalName}`} aria-haspopup="menu"><MoreHorizontal size={15} /></button>
       <Menu open={open} onClose={() => setOpen(false)} align="right">
         <button onClick={onPreview}><Eye size={14} /> Preview</button>
         <button onClick={onShare}><Share2 size={14} /> Share</button>
-        <a href={doc.url} target="_blank" rel="noreferrer"><Download size={14} /> {doc.provider === "google_drive" ? "Open in Drive" : "Download"}</a>
+        <a href={doc.provider === "google_drive" ? doc.url : buildDownloadUrl(doc.url, doc.originalName)} target="_blank" rel="noreferrer"><Download size={14} /> {doc.provider === "google_drive" ? "Open in Drive" : "Download"}</a>
         {canEdit && (
           <>
             <div className="sep" />
@@ -61,7 +55,6 @@ const DocumentsPage = () => {
   const { projects = [] } = useProject();
   const [docs, setDocs] = useState(null);
   const [canManageAll, setCanManageAll] = useState(false);
-  const [storage, setStorage] = useState(null);
   const [uploads, setUploads] = useState({});
   const [dragging, setDragging] = useState(false);
   const [project, setProject] = useState("all");
@@ -76,9 +69,6 @@ const DocumentsPage = () => {
   const workspaceId = currentWorkspace?._id;
 
   useEffect(() => localStorage.setItem("pc:docsView", view), [view]);
-  useEffect(() => {
-    uploadService.getStatus().then((s) => setStorage(s.enabled)).catch(() => setStorage(false));
-  }, []);
 
   const load = useCallback(async () => {
     if (!workspaceId) return;
@@ -100,7 +90,6 @@ const DocumentsPage = () => {
   const upload = async (files) => {
     const list = Array.from(files || []);
     if (!list.length) return;
-    if (!storage) return toast.error("File storage isn't configured on this server");
     await Promise.allSettled(
       list.map(async (file) => {
         setUploads((u) => ({ ...u, [file.name]: 0 }));
@@ -121,7 +110,7 @@ const DocumentsPage = () => {
   };
 
   const remove = async (doc) => {
-    if (!window.confirm(`Delete “${doc.originalName}”? This can't be undone.`)) return;
+    if (!(await confirm({ title: `Delete “${doc.originalName}”?`, body: "This can't be undone." }))) return;
     try {
       await uploadService.deleteDocument(doc._id);
       setDocs((l) => l.filter((d) => d._id !== doc._id));
@@ -166,21 +155,15 @@ const DocumentsPage = () => {
       >
         <PageHead title="Documents">
           <input ref={input} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
-          <Button variant="primary" icon={Upload} disabled={!storage} onClick={() => input.current?.click()}>Upload</Button>
+          <Button variant="primary" icon={Upload} onClick={() => input.current?.click()}>Upload</Button>
         </PageHead>
-
-        {storage === false && (
-          <Banner tone="warn" icon={CloudOff}>
-            File uploads are off because Cloudinary isn't configured on this server. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET to server/.env. You can still link files from Google Drive in Integrations.
-          </Banner>
-        )}
 
         {uploading.length > 0 && (
           <Card>
             <div style={{ display: "grid", gap: 10 }}>
               {uploading.map(([name, pct]) => (
                 <div key={name} style={{ display: "grid", gap: 4 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}><span>{name}</span><span className="pc-dim">{pct}%</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}><span>{name}</span><span className="pc-dim">{pct}%</span></div>
                   <Progress value={pct} />
                 </div>
               ))}
@@ -203,26 +186,24 @@ const DocumentsPage = () => {
           <div className="pc-grid pc-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} h={170} />)}</div>
         ) : visible.length === 0 ? (
           <Card>
-            <EmptyState icon={FileText} title={docs.length ? "No files match" : "No documents yet"} action={!docs.length && storage ? <Button variant="primary" icon={Upload} onClick={() => input.current?.click()}>Upload your first file</Button> : null}>
-              {docs.length ? "Try a different search or filter." : "Upload files or drag them anywhere on this page. They're shared with your workspace."}
-            </EmptyState>
+            <EmptyState icon={FileText} title={docs.length ? "No files match" : "No documents yet"} action={!docs.length ? <Button variant="primary" icon={Upload} onClick={() => input.current?.click()}>Upload a file</Button> : null} />
           </Card>
         ) : view === "grid" ? (
           <div className="pc-grid pc-cols-4">
             {visible.map((d) => {
               const Icon = iconOf(d);
               return (
-                <div key={d._id} className="pc-card hover" style={{ cursor: "pointer", overflow: "hidden" }} onClick={() => setPreview(d)}>
-                  <div style={{ height: 110, display: "grid", placeItems: "center", background: "var(--inset)", borderBottom: "1px solid var(--line)" }}>
+                <div key={d._id} className="pc-card hover" style={{ cursor: "pointer" }} onClick={() => setPreview(d)}>
+                  <div style={{ height: 112, overflow: "hidden", display: "grid", gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)", placeItems: "center", background: "var(--inset)", borderBottom: "1px solid var(--line)" }}>
                     {kindOf(d) === "image" ? <img src={d.thumbnailUrl || d.url} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon size={32} className="pc-dim" />}
                   </div>
                   <div style={{ padding: "10px 12px", display: "grid", gap: 6 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <b style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={d.originalName}>{d.originalName}</b>
+                      <button className="pc-plain clip grow" title={d.originalName}>{d.originalName}</button>
                       <RowMenu {...rowProps(d)} />
                     </div>
-                    <div className="pc-dim" style={{ fontSize: 11.5, display: "flex", gap: 6, alignItems: "center" }}>
-                      <Avatar user={d.uploadedBy} size="sm" /> {size(d.size)} · {formatDate(d.createdAt)}
+                    <div className="pc-dim" style={{ fontSize: 12, display: "flex", gap: 6, alignItems: "center" }}>
+                      <Avatar user={d.uploadedBy} size="sm" /> {fileSize(d.size)} · {formatDate(d.createdAt)}
                       {d.provider === "google_drive" && <Badge>Drive</Badge>}
                     </div>
                   </div>
@@ -240,9 +221,9 @@ const DocumentsPage = () => {
                     const Icon = iconOf(d);
                     return (
                       <tr key={d._id} className="click" onClick={() => setPreview(d)}>
-                        <td><span className="inline-flex items-center gap-2"><Icon size={15} className="pc-dim" />{d.originalName}{d.provider === "google_drive" && <Badge>Drive</Badge>}</span></td>
+                        <td><span className="inline-flex items-center gap-2"><Icon size={16} className="pc-dim" /><button className="pc-plain">{d.originalName}</button>{d.provider === "google_drive" && <Badge>Drive</Badge>}</span></td>
                         <td className="pc-muted">{d.project?.name || "Workspace"}</td>
-                        <td className="pc-muted pc-tabular">{size(d.size)}</td>
+                        <td className="pc-muted pc-tabular">{fileSize(d.size)}</td>
                         <td><span className="inline-flex items-center gap-2"><Avatar user={d.uploadedBy} size="sm" />{d.uploadedBy?.name}</span></td>
                         <td className="pc-dim">{formatDate(d.createdAt, { month: "short", day: "numeric", year: "numeric" })}</td>
                         <td className="r"><RowMenu {...rowProps(d)} /></td>

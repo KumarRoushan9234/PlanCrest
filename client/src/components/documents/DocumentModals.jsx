@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { Copy, Download, ExternalLink, Mail, MessageSquare, Share2 } from "lucide-react";
+import { Download, ExternalLink, FileText, Mail, Share2 } from "lucide-react";
 import { chatService } from "../../services/chatService";
-import { Button, Field, Modal, Skeleton } from "../ui";
+import { useAuth } from "../../contexts/AuthContext";
+import { useChat } from "../../contexts/ChatContext";
+import { useFeatures } from "../../hooks/useFeatures";
+import { channelName } from "../../utils/channelName";
+import { buildDownloadUrl } from "../../utils/fileUtils";
+import { Button, CodeBox, EmptyState, Field, Modal } from "../ui";
 
 const isImage = (d) => d?.mimeType?.startsWith("image/");
 const isPdf = (d) => d?.mimeType?.includes("pdf") && d?.provider !== "google_drive";
@@ -19,7 +24,7 @@ export function DocumentPreviewModal({ document: doc, isOpen, onClose, onShare }
       footer={
         <>
           <Button icon={Share2} onClick={() => onShare(doc)}>Share</Button>
-          <a className="pc-btn" href={doc.url} target="_blank" rel="noreferrer">{external ? <ExternalLink size={14} /> : <Download size={14} />}{external ? "Open in Drive" : "Open / download"}</a>
+          <a className="pc-btn" href={external ? doc.url : buildDownloadUrl(doc.url, doc.originalName)} target="_blank" rel="noreferrer">{external ? <ExternalLink size={14} /> : <Download size={14} />}{external ? "Open in Drive" : "Download"}</a>
         </>
       }
     >
@@ -28,10 +33,7 @@ export function DocumentPreviewModal({ document: doc, isOpen, onClose, onShare }
       ) : isPdf(doc) ? (
         <iframe title={doc.originalName} src={doc.url} style={{ width: "100%", height: "65vh", border: 0, borderRadius: 8, background: "#fff" }} />
       ) : (
-        <div className="pc-empty">
-          <h3>No preview for this file type</h3>
-          <p>{external ? "This file lives in Google Drive. Open it there." : "Open or download it to view the contents."}</p>
-        </div>
+        <EmptyState icon={FileText} title="No preview" />
       )}
     </Modal>
   );
@@ -47,76 +49,68 @@ export function DocumentRenameModal({ document: doc, isOpen, onClose, onSubmit, 
     <Modal
       open={isOpen}
       onClose={onClose}
-      title="Rename document"
+      onSubmit={() => name.trim() && onSubmit({ name })}
+      title="Rename"
+      size="small"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={loading} disabled={!name.trim()} onClick={() => onSubmit({ name })}>Save</Button>
+          <Button type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={loading} disabled={!name.trim()}>Save</Button>
         </>
       }
     >
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit({ name }); }}>
-        <Field label="Name"><input className="pc-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={200} /></Field>
-      </form>
+      <Field label="Name"><input className="pc-input" autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={200} /></Field>
     </Modal>
   );
 }
 
-export function DocumentShareModal({ document: doc, isOpen, onClose, workspaceId }) {
-  const [channels, setChannels] = useState(null);
+export function DocumentShareModal({ document: doc, isOpen, onClose }) {
+  const { user } = useAuth();
+  const { channels } = useChat();
+  const has = useFeatures();
   const [channel, setChannel] = useState("");
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
   useEffect(() => {
-    if (!isOpen || !workspaceId) return;
-    setChannels(null);
-    chatService.getWorkspaceChannels(workspaceId).then((r) => setChannels(r.data || [])).catch(() => setChannels([]));
-  }, [isOpen, workspaceId]);
-
+    setChannel("");
+    setError("");
+  }, [doc]);
   if (!doc) return null;
 
-  const copy = async () => {
-    await navigator.clipboard.writeText(doc.url).catch(() => {});
-    toast.success("Link copied");
-  };
-  const email = () =>
-    window.open(`mailto:?subject=${encodeURIComponent(`Shared: ${doc.originalName}`)}&body=${encodeURIComponent(`Here's the document:\n${doc.url}\n`)}`, "_blank");
+  const link = new URL(doc.url, window.location.href).href;
+  const name = doc.originalName || doc.filename;
+  const email = `mailto:?subject=${encodeURIComponent(name)}&body=${encodeURIComponent(link)}`;
 
-  const toChat = async () => {
-    if (!channel) return toast.error("Choose a channel");
+  const send = async () => {
+    if (!channel) return setError("Choose a channel");
     setBusy(true);
     try {
-      await chatService.sendMessage(channel, {
-        content: "",
-        attachments: [{ url: doc.url, filename: doc.originalName || doc.filename, originalName: doc.originalName || doc.filename, mimeType: doc.mimeType, size: doc.size, bytes: doc.bytes, publicId: doc.publicId, resourceType: doc.resourceType, folder: doc.folder, thumbnailUrl: doc.thumbnailUrl || doc.url }],
-      });
-      toast.success("Shared to channel");
+      const { mimeType, size, bytes, publicId, resourceType, folder } = doc;
+      await chatService.sendMessage(channel, { content: "", attachments: [{ url: doc.url, filename: name, originalName: name, mimeType, size, bytes, publicId, resourceType, folder, thumbnailUrl: doc.thumbnailUrl || doc.url }] });
+      toast.success("Sent");
       onClose();
-    } catch {
-      toast.error("Couldn't share to the channel");
+    } catch (e) {
+      setError(e?.response?.data?.error || e?.error || "Couldn't send it");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={isOpen} onClose={onClose} title={`Share “${doc.originalName}”`}>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <Button icon={Copy} onClick={copy}>Copy link</Button>
-        <Button icon={Mail} onClick={email}>Email</Button>
-      </div>
-      <div className="pc-divider" style={{ margin: 0 }} />
-      <Field label="Share to a chat channel">
-        {channels === null ? <Skeleton h={34} /> : (
-          <div style={{ display: "flex", gap: 8 }}>
-            <select className="pc-select" value={channel} onChange={(e) => setChannel(e.target.value)}>
+    <Modal open={isOpen} onClose={onClose} title={`Share ${name}`}>
+      <Field label="Link"><CodeBox text={link} /></Field>
+      <div><a className="pc-btn" href={email}><Mail size={14} /> Email</a></div>
+      {has("chat") && channels?.length > 0 && (
+        <Field label="Send in chat" error={error}>
+          <div className="pc-codebox">
+            <select className="pc-select" aria-label="Channel" value={channel} onChange={(e) => { setChannel(e.target.value); setError(""); }}>
               <option value="">Choose a channel</option>
-              {channels.map((c) => <option key={c._id} value={c._id}>{c.type === "direct" ? "Direct message" : `#${c.name}`}</option>)}
+              {channels.map((c) => <option key={c._id} value={c._id}>{c.type === "direct" ? "" : "# "}{channelName(c, user._id)}</option>)}
             </select>
-            <Button variant="primary" icon={MessageSquare} loading={busy} onClick={toChat}>Send</Button>
+            <Button variant="primary" loading={busy} onClick={send}>Send</Button>
           </div>
-        )}
-      </Field>
+        </Field>
+      )}
     </Modal>
   );
 }

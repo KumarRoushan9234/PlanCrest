@@ -4,7 +4,6 @@ import {
   markAsRead,
   markAllAsRead,
   getUnreadCount,
-  createNotificationHandler,
   deleteNotification,
   getNotificationSettings,
   updateNotificationSettings,
@@ -12,8 +11,6 @@ import {
 import { requireAuth } from "../middlewares/index.js";
 
 const router = express.Router();
-
-console.log("🔔 Initializing notification routes");
 
 // All routes require authentication
 router.use(requireAuth);
@@ -61,20 +58,11 @@ router.put("/notifications/read-all", markAllAsRead);
 router.put("/notifications/:id/read", markAsRead);
 
 /**
- * @route   POST /api/notifications
- * @desc    Create a new notification (admin/system use)
- * @access  Private
- */
-router.post("/notifications", createNotificationHandler);
-
-/**
  * @route   DELETE /api/notifications/:id
  * @desc    Delete a notification
  * @access  Private
  */
 router.delete("/notifications/:id", deleteNotification);
-
-console.log("✅ Notification routes initialized successfully");
 
 export default router;
 

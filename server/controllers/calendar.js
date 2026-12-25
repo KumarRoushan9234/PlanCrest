@@ -1,5 +1,6 @@
+import { absoluteUrl } from "../utils/links.js";
+import { messageEmail, sendSimpleEmail } from "../utils/mailService.js";
 import CalendarEvent from "../models/calendarEvent.js";
-import CalendarShare from "../models/calendarShare.js";
 import {
   generateRecurringEvents,
   calculateEventConflicts,
@@ -124,40 +125,13 @@ export const createCalendarEvent = async (req, res) => {
       workspace: workspaceId,
       createdBy: userId,
     });
+    // utils/reminders.js sends these; stored with the event, so a restart loses nothing
+    if (eventData.sendReminder) event.reminders = [{ type: "both", minutesBefore: 30 }];
 
     await event.save();
 
     // Populate for response
     await event.populate("createdBy attendees.user project task");
-
-    // Schedule reminder if requested (30 mins before)
-    if (eventData.sendReminder && event.attendees && event.attendees.length > 0) {
-      try {
-        const reminderTime = new Date(event.startDate).getTime() - 30 * 60 * 1000; // 30 mins before
-        const now = Date.now();
-        
-        if (reminderTime > now) {
-          // Store reminder info in event metadata
-          event.metadata = {
-            ...event.metadata,
-            reminderScheduled: true,
-            reminderTime: new Date(reminderTime),
-          };
-          await event.save();
-          
-          // In a production app, you would use a job queue (like Bull or Agenda)
-          // For now, we'll use setTimeout (note: this won't persist across server restarts)
-          const timeoutDelay = reminderTime - now;
-          if (timeoutDelay < 2147483647) { // Max setTimeout value
-            setTimeout(async () => {
-              await sendEventReminders(event._id);
-            }, timeoutDelay);
-          }
-        }
-      } catch (reminderError) {
-        // Silent fail
-      }
-    }
 
     // Push to the user's Google Calendar when asked to (or when auto-sync is on). Never blocks the response.
     syncNewEventToGoogle(event._id, userId, { force: Boolean(eventData.syncToGoogleCalendar), invite: Boolean(eventData.sendInvitations) });
@@ -184,7 +158,7 @@ export const createCalendarEvent = async (req, res) => {
                 workspace,
                 attendee: attendee.user,
                 creator: event.createdBy,
-                eventLink: `${process.env.CLIENT_URL}/calendar?event=${event._id}`,
+                eventLink: absoluteUrl("/calendar"),
               }).catch(() => {
                 // Silent fail
               });
@@ -212,58 +186,6 @@ export const createCalendarEvent = async (req, res) => {
   }
 };
 
-// Helper function to send event reminders
-async function sendEventReminders(eventId) {
-  try {
-    const event = await CalendarEvent.findById(eventId).populate("attendees.user createdBy");
-    
-    if (!event) {
-      return;
-    }
-
-    const { sendSimpleEmail } = await import("../utils/mailService.js");
-    
-    for (const attendee of event.attendees) {
-      try {
-        const timeUntilEvent = Math.floor((new Date(event.startDate) - new Date()) / 60000); // minutes
-        
-        await sendSimpleEmail({
-          to: attendee.user.email,
-          subject: `Reminder: ${event.title} starts in ${timeUntilEvent} minutes`,
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-              <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 20px; text-align: center;">
-                <h1 style="color: white; margin: 0;">⏰ Event Reminder</h1>
-              </div>
-              <div style="padding: 30px; background: #f8f9fa;">
-                <h2 style="color: #333; margin-bottom: 20px;">${event.title}</h2>
-                <p style="color: #666; line-height: 1.6;">
-                  This is a reminder that your event starts in <strong>${timeUntilEvent} minutes</strong>.
-                </p>
-                <div style="background: #fff; padding: 20px; border-radius: 8px; margin: 20px 0;">
-                  <p style="margin: 5px 0;"><strong>Time:</strong> ${new Date(event.startDate).toLocaleString()}</p>
-                  ${event.location ? `<p style="margin: 5px 0;"><strong>Location:</strong> ${event.location}</p>` : ''}
-                  ${event.meetingLink ? `<p style="margin: 5px 0;"><strong>Meeting Link:</strong> <a href="${event.meetingLink}" style="color: #667eea;">${event.meetingLink}</a></p>` : ''}
-                  ${event.description ? `<p style="margin-top: 15px; color: #666;">${event.description}</p>` : ''}
-                </div>
-                <a href="${process.env.CLIENT_URL}/calendar?event=${event._id}" 
-                   style="display: inline-block; padding: 12px 24px; background: #667eea; color: white; text-decoration: none; border-radius: 6px; margin-top: 10px;">
-                  View in Calendar
-                </a>
-              </div>
-            </div>
-          `,
-          text: `Reminder: ${event.title} starts in ${timeUntilEvent} minutes. Time: ${new Date(event.startDate).toLocaleString()}${event.meetingLink ? `. Meeting Link: ${event.meetingLink}` : ''}`
-        });
-      } catch (error) {
-        // Silent fail
-      }
-    }
-  } catch (error) {
-    // Silent fail
-  }
-}
-
 /**
  * Update event attendee response (accept/decline/tentative)
  * PATCH /api/workspaces/:workspaceId/calendar/events/:eventId/response
@@ -273,9 +195,6 @@ export const updateEventResponse = async (req, res) => {
     const { workspaceId, eventId } = req.params;
     const { response } = req.body; // "accepted", "declined", "tentative"
     const userId = req.auth._id;
-
-    console.log(`\n📅 Updating event response for event: ${eventId}`);
-    console.log(`👤 User: ${userId}, Response: ${response}`);
 
     if (!["accepted", "declined", "tentative"].includes(response)) {
       return res.status(400).json({ error: "Invalid response value" });
@@ -306,37 +225,19 @@ export const updateEventResponse = async (req, res) => {
     // If accepted, put a copy on the attendee's own Google calendar (when they've connected one)
     if (response === "accepted") addAcceptedEventToGoogle(event._id, userId);
 
-
     // Notify event creator about response
     try {
-      const { sendSimpleEmail } = await import("../utils/mailService.js");
       const attendee = event.attendees[attendeeIndex];
-      const responseEmoji = response === "accepted" ? "✅" : response === "declined" ? "❌" : "❓";
 
       await sendSimpleEmail({
         to: event.createdBy.email,
-        subject: `${responseEmoji} ${attendee.user.name} ${response} your event: ${event.title}`,
-        html: `
-          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-            <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 20px; text-align: center;">
-              <h1 style="color: white; margin: 0;">${responseEmoji} Event Response</h1>
-            </div>
-            <div style="padding: 30px; background: #f8f9fa;">
-              <p style="color: #666; line-height: 1.6;">
-                <strong>${attendee.user.name}</strong> has <strong>${response}</strong> your event invitation.
-              </p>
-              <div style="background: #fff; padding: 20px; border-radius: 8px; margin: 20px 0;">
-                <h3 style="margin-top: 0;">${event.title}</h3>
-                <p style="margin: 5px 0;"><strong>Time:</strong> ${new Date(event.startDate).toLocaleString()}</p>
-              </div>
-              <a href="${process.env.CLIENT_URL}/calendar?event=${event._id}" 
-                 style="display: inline-block; padding: 12px 24px; background: #667eea; color: white; text-decoration: none; border-radius: 6px;">
-                View Event
-              </a>
-            </div>
-          </div>
-        `,
-        text: `${attendee.user.name} has ${response} your event: ${event.title}. View at: ${process.env.CLIENT_URL}/calendar?event=${event._id}`
+        subject: `${attendee.user.name} ${response} your event: ${event.title}`,
+        html: messageEmail({
+          heading: event.title,
+          lines: [`${attendee.user.name} has ${response} your event.`, new Date(event.startDate).toLocaleString()],
+          button: { label: "Open calendar", url: absoluteUrl("/calendar") },
+        }),
+        text: `${attendee.user.name} has ${response} your event: ${event.title}. View at: ${absoluteUrl("/calendar")}`
       });
     } catch (notifError) {
       // Silent fail
@@ -364,7 +265,6 @@ export const updateCalendarEvent = async (req, res) => {
     const userId = req.auth._id;
     const updates = req.body;
 
-
     const event = await CalendarEvent.findById(eventId);
 
     if (!event) {
@@ -387,7 +287,6 @@ export const updateCalendarEvent = async (req, res) => {
     event.lastEditedBy = userId;
     await event.save();
     syncEventUpdateToGoogle(event._id, userId);
-
 
     await event.populate("createdBy attendees.user project");
 
@@ -428,7 +327,6 @@ export const deleteCalendarEvent = async (req, res) => {
     const { eventId } = req.params;
     const userId = req.auth._id;
 
-
     const event = await CalendarEvent.findById(eventId).populate("attendees.user");
 
     if (!event) {
@@ -462,7 +360,6 @@ export const deleteCalendarEvent = async (req, res) => {
 
     await CalendarEvent.findByIdAndDelete(eventId);
 
-
     res.json({
       success: true,
       message: "Event deleted successfully",
@@ -481,13 +378,11 @@ export const getEventAttendees = async (req, res) => {
   try {
     const { eventId } = req.params;
 
-
     const event = await CalendarEvent.findById(eventId).populate("attendees.user", "name email avatar");
 
     if (!event) {
       return res.status(404).json({ error: "Event not found" });
     }
-
 
     res.json({
       success: true,
@@ -508,7 +403,6 @@ export const addEventAttendee = async (req, res) => {
     const { eventId } = req.params;
     const { userId: attendeeUserId } = req.body;
     const userId = req.auth._id;
-
 
     const event = await CalendarEvent.findById(eventId);
 
@@ -534,7 +428,6 @@ export const addEventAttendee = async (req, res) => {
 
     await event.save();
     await event.populate("createdBy attendees.user");
-
 
     // Notify the new attendee
     try {
@@ -582,7 +475,6 @@ export const removeEventAttendee = async (req, res) => {
   try {
     const { eventId, userId: attendeeUserId } = req.params;
 
-
     const event = await CalendarEvent.findById(eventId);
 
     if (!event) {
@@ -598,7 +490,6 @@ export const removeEventAttendee = async (req, res) => {
     event.attendees = event.attendees.filter((a) => a.user.toString() !== attendeeUserId);
 
     await event.save();
-
 
     res.json({
       success: true,
@@ -619,7 +510,6 @@ export const updateAttendeeResponse = async (req, res) => {
     const { eventId } = req.params;
     const { response } = req.body;
     const userId = req.auth._id;
-
 
     if (!["accepted", "declined", "tentative"].includes(response)) {
       return res.status(400).json({ error: "Invalid response" });
@@ -645,7 +535,6 @@ export const updateAttendeeResponse = async (req, res) => {
     // If accepted, put a copy on the attendee's own Google calendar (when they've connected one)
     if (response === "accepted") addAcceptedEventToGoogle(event._id, userId);
 
-
     res.json({
       success: true,
       data: event,
@@ -664,9 +553,7 @@ export const checkUserAvailability = async (req, res) => {
   try {
     const { userId, workspaceId, startDate, endDate } = req.query;
 
-
     const availability = await getUserAvailability(userId, workspaceId, startDate, endDate);
-
 
     res.json({
       success: true,
@@ -686,9 +573,7 @@ export const findMeetingTime = async (req, res) => {
   try {
     const { userIds, workspaceId, duration, startDate, endDate } = req.body;
 
-
     const slots = await findOptimalMeetingTime(userIds, workspaceId, duration, startDate, endDate);
-
 
     res.json({
       success: true,
@@ -709,7 +594,6 @@ export const exportCalendar = async (req, res) => {
     const { workspaceId } = req.params;
     const { startDate, endDate } = req.query;
 
-
     // Default to a window around today so a plain download works
     const from = startDate ? new Date(startDate) : new Date(Date.now() - 30 * 86400000);
     const to = endDate ? new Date(endDate) : new Date(Date.now() + 365 * 86400000);
@@ -717,7 +601,6 @@ export const exportCalendar = async (req, res) => {
       return res.status(400).json({ error: "startDate and endDate must be valid dates" });
     }
     const icsData = await exportCalendarData(workspaceId, from, to);
-
 
     res.setHeader("Content-Type", "text/calendar");
     res.setHeader("Content-Disposition", "attachment; filename=calendar.ics");
@@ -727,8 +610,6 @@ export const exportCalendar = async (req, res) => {
     res.status(500).json({ error: "Failed to export calendar" });
   }
 };
-
-console.log("✅ Calendar controller initialized");
 
 export default {
   getCalendarEvents,

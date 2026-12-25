@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { announce } from "../utils/live.js";
 const { Schema } = mongoose;
 
 const notificationSchema = new Schema(
@@ -133,6 +134,11 @@ notificationSchema.index(
   { externalId: 1, recipient: 1 },
   { unique: true, partialFilterExpression: { externalId: { $type: "string" } } }
 );
+
+// The bell in any open tab updates at once
+notificationSchema.post("save", (notification) => {
+  if (notification.workspace) announce(notification.workspace, { type: "notification" }, [notification.recipient]);
+});
 
 export default mongoose.model("Notification", notificationSchema);
 

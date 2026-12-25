@@ -1,5 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { loadFirebaseAuth } from "../../config/firebase";
+import { useInstance } from "../../contexts/InstanceContext";
 
 const passwordScore = (pw = "") => {
   let score = 0;
@@ -40,13 +42,13 @@ export function PasswordField({ id, label, labelAside, value, onChange, error, p
         </button>
       </div>
       {showStrength && value && (
-        <div style={{ display: "grid", gap: 6 }}>
+        <div style={{ display: "grid", gap: 8 }}>
           <div className="br-strength" aria-hidden="true">
             {[1, 2, 3, 4].map((n) => (
               <i key={n} className={score >= n ? `on${score}` : ""} />
             ))}
           </div>
-          <span style={{ fontSize: 12, color: "#8d8ea0" }}>{LABELS[score]}. Use 8+ characters with a mix of letters, numbers and symbols.</span>
+          <span style={{ fontSize: 12, color: "var(--dim)" }}>{LABELS[score]}</span>
         </div>
       )}
       {error && (
@@ -138,6 +140,11 @@ export function CodeInput({ value, onChange, length = 6, error, autoFocus = true
 }
 
 export function GoogleButton({ onClick, disabled, children = "Continue with Google" }) {
+  const { google } = useInstance().config;
+  useEffect(() => {
+    loadFirebaseAuth(google).catch(() => {});
+  }, [google]);
+
   return (
     <button type="button" className="br-btn soft block" onClick={onClick} disabled={disabled}>
       <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">

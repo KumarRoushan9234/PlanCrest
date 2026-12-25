@@ -1,58 +1,85 @@
 # Deploying PlanCrest
 
-## Option 1: Docker Compose (single server)
+PlanCrest is one program and one database. The program serves the web app and the API from the same address, so there is nothing to wire together. Plan for 1 GB of memory.
+
+## A server of your own (VPS, home server)
+
+You need Docker with Compose.
 
 ```bash
-cp server/.env.example server/.env    # fill it in, see below
-docker compose up --build -d
+git clone https://github.com/KumarRoushan9234/PlanCrest.git
+cd PlanCrest
+docker compose up -d --build
+docker compose logs app        # shows the setup address and code
 ```
 
-This runs MongoDB, the API on port 8000 and the web app (nginx) on port 8080. Put a reverse proxy with HTTPS (Caddy, nginx, Traefik) in front of both. If the app and API use different public URLs, rebuild the web image with the right API address:
+Open the address, enter the code and create the first account. Everything else, including email, AI and file storage, is set on the Admin page.
+
+### HTTPS
+
+Point your domain at the server, open ports 80 and 443, then:
 
 ```bash
-docker compose build --build-arg VITE_API_URL=https://api.example.com/api web
+DOMAIN=plan.example.com APP_PORT=127.0.0.1:8000 docker compose --profile https up -d --build
 ```
 
-## Option 2: Managed hosting
+Caddy gets and renews the certificate. Put `DOMAIN` and `APP_PORT` in a `.env` file beside `docker-compose.yml` to keep them.
 
-- **API**: any Node 20+ host (Render, Railway, Fly.io, a VM). Start command `node server.js`, root `server/`.
-- **Web**: any static host (Vercel, Netlify, Cloudflare Pages). Build `npm run build` in `client/`, publish `client/dist`, and add a rewrite of all paths to `/index.html`.
-- **Database**: MongoDB Atlas or your own MongoDB 6+.
+### Update
 
-## Production environment
+```bash
+git pull
+docker compose up -d --build
+```
 
-| Variable | Production value |
-| --- | --- |
-| `NODE_ENV` | `production` (turns on secure, cross site cookies and hides error details) |
-| `DATABASE` | Your production connection string |
-| `JWT_SECRET`, `ENCRYPTION_KEY` | Two different values from `openssl rand -hex 32`. Never reuse development values. |
-| `CLIENT_URL` | The exact public URL of the web app, e.g. `https://app.example.com` |
-| `API_PUBLIC_URL` | The exact public URL of the API, e.g. `https://api.example.com` |
-| `EMAIL_*` | A real mailbox or SMTP service; without it users cannot verify their email |
-| `CLOUDINARY_*` | Needed for uploads |
-| `OPENROUTER_*`, `GOOGLE_*`, `GITHUB_*`, `SLACK_*` | Only for the features you enable |
+### Back up and restore
 
-Client build variable: `VITE_API_URL=https://api.example.com/api`.
+The **Admin → System** page downloads a backup. From a terminal:
 
-The API sets `trust proxy` to 1, so run it behind exactly one reverse proxy, or adjust that setting, for rate limiting to see real client IPs.
+```bash
+docker compose exec app node scripts/backup.js /tmp/backup.gz
+docker compose cp app:/tmp/backup.gz ./plancrest-backup.gz
+```
 
-## OAuth callback URLs
+```bash
+docker compose cp ./plancrest-backup.gz app:/tmp/backup.gz
+docker compose exec app node scripts/restore.js /tmp/backup.gz --replace
+docker compose restart app
+```
 
-Register these in each provider's developer console:
+A backup holds accounts and keys. Keep it private.
 
-- Google: `https://api.example.com/api/integrations/google/callback`
-- GitHub: `https://api.example.com/api/integrations/github/callback`
-- Slack: `https://api.example.com/api/integrations/slack/callback`
+## Railway
 
-For Google sign in, add your web app domain to the Firebase project's authorized domains.
+1. Create a project from your copy of the repository. `railway.json` selects the Dockerfile.
+2. Add a MongoDB service, and on the app set `MONGO_URL` to its connection string.
+3. Attach a volume at `/data` and set `RAILWAY_RUN_UID=0` so the app can write to it. Without a volume, uploads and generated keys are lost on every deploy.
+4. Generate a public domain, then read the setup code in the deploy log.
 
-## Go live checklist
+## Other container hosts
 
-- [ ] `NODE_ENV=production`, HTTPS on both the app and the API
-- [ ] Fresh `JWT_SECRET` and `ENCRYPTION_KEY`, stored only in your host's secret settings
-- [ ] Database user limited to the PlanCrest database, IP access list or private networking enabled, backups turned on
-- [ ] Email sending verified (register a test account and receive the code)
-- [ ] OAuth callback URLs registered for every enabled integration
-- [ ] `GET /api/health` wired to your host's health check
-- [ ] Logs collected somewhere you can search
-- [ ] Privacy and Terms pages reviewed for your organisation
+Any host that runs a Dockerfile as a long-running process works (Render, Fly.io, a plain VM). Give it `DATABASE` or `MONGO_URL` and a disk at `/data`. Without a lasting disk, set `JWT_SECRET` and `ENCRYPTION_KEY` yourself (two different values from `openssl rand -hex 32`) and use Cloudinary for files.
+
+Run one instance. Live updates are held in memory.
+
+## Vercel, Netlify and other serverless hosts
+
+They cannot run the PlanCrest server: chat and live updates need a process that stays running, and uploads need a disk. You can host only the web app there, with the server elsewhere:
+
+- build `client/` with `VITE_API_URL=https://api.example.com/api` and rewrite all paths to `/index.html`
+- set `CLIENT_URL=https://app.example.com` on the server
+- keep both on the same site (subdomains of one domain), or browsers may block the sign-in cookie
+
+## Settings
+
+Everything can stay unset. See [Configuration](CONFIGURATION.md). A value set in the environment wins over the Admin page and locks it there.
+
+For sign-in with Google and integrations, register these addresses with the provider:
+
+```
+{your address}/api/integrations/google/callback
+{your address}/api/integrations/github/callback
+{your address}/api/integrations/slack/callback
+```
+
+The server trusts one reverse proxy in front of it, so rate limits see real visitor addresses.

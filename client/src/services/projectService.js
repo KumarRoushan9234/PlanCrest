@@ -40,6 +40,22 @@ export const projectService = {
     }
   },
 
+  getArchivedProjects: async (workspaceId) => {
+    try {
+      return (await axios.get(`${API_BASE_URL}/workspaces/${workspaceId}/projects/archived`)).data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  restoreProject: async (projectId) => {
+    try {
+      return (await axios.post(`${API_BASE_URL}/projects/${projectId}/restore`)).data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
   // Get specific project details
   getProject: async (projectId) => {
     try {
@@ -363,6 +379,25 @@ export const projectService = {
   deleteTaskComment: async (commentId) => {
     try {
       const response = await axios.delete(`${API_BASE_URL}/comments/${commentId}`);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  // Labels
+  getLabels: async (projectId) => {
+    try {
+      const response = await axios.get(`${API_BASE_URL}/projects/${projectId}/labels`);
+      return response.data;
+    } catch (error) {
+      throw error.response?.data || error;
+    }
+  },
+
+  createLabel: async (projectId, label) => {
+    try {
+      const response = await axios.post(`${API_BASE_URL}/projects/${projectId}/labels`, label);
       return response.data;
     } catch (error) {
       throw error.response?.data || error;

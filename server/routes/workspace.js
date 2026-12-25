@@ -11,17 +11,19 @@ import {
   addWorkspaceMember,
   updateWorkspaceMember,
   removeWorkspaceMember,
-  inviteToWorkspace,
-  getWorkspaceInvitations,
-  respondToInvitation,
   getLastSelected,
-  getInvitationDetails,
-  acceptInvitation,
   getWorkspaceTasks,
   getWorkspaceActivity,
   getWorkspaceOverview,
-  cancelInvitation,
 } from "../controllers/workspace.js";
+import {
+  acceptInvitation,
+  cancelInvitation,
+  getInvitationDetails,
+  getWorkspaceInvitations,
+  inviteToWorkspace,
+  respondToInvitation,
+} from "../controllers/invitations.js";
 
 import { getDashboard, getInsights } from "../controllers/dashboard.js";
 import { requireSignin, handleAuthError } from "../middlewares/index.js";

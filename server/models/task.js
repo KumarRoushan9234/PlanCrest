@@ -160,7 +160,7 @@ const taskSchema = new Schema(
 // Indexes for performance
 taskSchema.index({ project: 1, taskNumber: 1 }, { unique: true });
 taskSchema.index({ project: 1, board: 1, column: 1 });
-taskSchema.index({ taskKey: 1 }, { unique: true });
+taskSchema.index({ project: 1, taskKey: 1 });
 taskSchema.index({ project: 1, status: 1 });
 taskSchema.index({ project: 1, priority: 1 });
 taskSchema.index({ dueDate: 1 });

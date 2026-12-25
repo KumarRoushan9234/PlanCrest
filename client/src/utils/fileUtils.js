@@ -31,3 +31,8 @@ export const getMimeGroup = (mimeType = "", filename = "") => {
   return "other";
 };
 
+export const fileSize = (bytes = 0) => {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = bytes ? Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
+  return `${(bytes / 1024 ** i).toFixed(i ? 1 : 0)} ${units[i]}`;
+};

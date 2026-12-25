@@ -3,203 +3,24 @@ import Project from "../models/project.js";
 import ProjectMember from "../models/projectMember.js";
 import WorkspaceMember from "../models/workspaceMember.js";
 
-/**
- * Channel Helper Functions
- * Utility functions for channel operations
- */
+const activeUsers = (Model, query) => Model.find({ ...query, status: "active" }).distinct("user");
 
-/**
- * Create default channel for a workspace
- * @param {string} workspaceId - Workspace ID
- * @param {string} createdBy - User ID who created the workspace
- */
+/** #general: everyone in the workspace */
 export const createDefaultWorkspaceChannel = async (workspaceId, createdBy) => {
-  try {
-    // Check if default channel already exists
-    const existing = await ChatChannel.findOne({
-      workspace: workspaceId,
-      category: "workspace",
-      isDefault: true,
-    });
-
-    if (existing) {
-      return existing;
-    }
-
-    // Get all workspace members
-    const workspaceMembers = await WorkspaceMember.find({
-      workspace: workspaceId,
-      status: "active",
-    }).select("user");
-
-    const memberIds = workspaceMembers.map((wm) => wm.user);
-
-    // Create default workspace channel
-    const channel = new ChatChannel({
-      name: "#general",
-      prefix: "general",
-      category: "workspace",
-      type: "public",
-      isDefault: true,
-      description: "General workspace discussion",
-      workspace: workspaceId,
-      members: memberIds.length > 0 ? memberIds : [createdBy],
-      createdBy,
-    });
-
-    await channel.save();
-    console.log(`Created default workspace channel: #general`);
-    return channel;
-  } catch (error) {
-    console.error("Error creating default workspace channel:", error);
-    throw error;
-  }
+  const main = { workspace: workspaceId, category: "workspace", isDefault: true };
+  const members = await activeUsers(WorkspaceMember, { workspace: workspaceId });
+  return (await ChatChannel.findOne(main)) || ChatChannel.create({ ...main, name: "general", prefix: "general", type: "public", members: members.length ? members : [createdBy], createdBy });
 };
 
-/**
- * Create default channel for a project
- * @param {string} projectId - Project ID
- * @param {string} workspaceId - Workspace ID
- * @param {string} createdBy - User ID who created the project
- */
+/** The project's own channel: the people in the project */
 export const createDefaultChannels = async (projectId, workspaceId, createdBy) => {
-  try {
-    const project = await Project.findById(projectId);
-    if (!project) {
-      console.error("Project not found for channel creation");
-      return;
-    }
-
-    // Check if default channel already exists
-    const existing = await ChatChannel.findOne({
-      project: projectId,
-      category: "project",
-      isDefault: true,
-    });
-
-    if (existing) {
-      return existing;
-    }
-
-    // Get all project members
-    const projectMembers = await ProjectMember.find({
-      project: projectId,
-      status: "active",
-    }).select("user");
-
-    const memberIds = projectMembers.map((pm) => pm.user);
-
-    // Create single default project channel
-    const channel = new ChatChannel({
-      name: `#general-${project.key}`,
-      prefix: "general",
-      category: "project",
-      type: "public",
-      isDefault: true,
-      description: `General discussion for ${project.name}`,
-      project: projectId,
-      workspace: workspaceId,
-      members: memberIds.length > 0 ? memberIds : [createdBy],
-      createdBy,
-    });
-
-    await channel.save();
-    console.log(`Created default project channel: #general-${project.key}`);
-    return channel;
-  } catch (error) {
-    console.error("Error creating default channels:", error);
-  }
+  const project = await Project.findById(projectId).select("key").lean();
+  const main = { project: projectId, category: "project", isDefault: true };
+  const members = await activeUsers(ProjectMember, { project: projectId });
+  return (await ChatChannel.findOne(main)) || ChatChannel.create({ ...main, name: `general-${project.key}`, prefix: "general", type: "public", workspace: workspaceId, members: members.length ? members : [createdBy], createdBy });
 };
 
-/**
- * Get all members of a channel
- * @param {string} channelId - Channel ID
- * @returns {Array} - Array of user IDs
- */
-export const getChannelMembers = async (channelId) => {
-  try {
-    const channel = await ChatChannel.findById(channelId)
-      .populate("members", "_id")
-      .populate("participants", "_id");
+export const joinProjectChannels = (projectId, userIds) => ChatChannel.updateMany({ project: projectId, category: "project" }, { $addToSet: { members: { $each: userIds } } });
 
-    const members = new Set();
-
-    // Add members
-    channel.members.forEach((member) => {
-      members.add(member._id.toString());
-    });
-
-    // Add participants (for DMs)
-    if (channel.participants) {
-      channel.participants.forEach((participant) => {
-        members.add(participant._id.toString());
-      });
-    }
-
-    return Array.from(members);
-  } catch (error) {
-    console.error("Error getting channel members:", error);
-    return [];
-  }
-};
-
-/**
- * Add member to channel
- * @param {string} channelId - Channel ID
- * @param {string} userId - User ID to add
- */
-export const addMemberToChannel = async (channelId, userId) => {
-  try {
-    const channel = await ChatChannel.findById(channelId);
-    if (!channel) {
-      throw new Error("Channel not found");
-    }
-
-    // Check if user is already a member
-    const isMember = channel.members.some(
-      (member) => member.toString() === userId.toString()
-    );
-
-    if (!isMember) {
-      channel.members.push(userId);
-      await channel.save();
-    }
-
-    return channel;
-  } catch (error) {
-    console.error("Error adding member to channel:", error);
-    throw error;
-  }
-};
-
-/**
- * Remove member from channel
- * @param {string} channelId - Channel ID
- * @param {string} userId - User ID to remove
- */
-export const removeMemberFromChannel = async (channelId, userId) => {
-  try {
-    const channel = await ChatChannel.findById(channelId);
-    if (!channel) {
-      throw new Error("Channel not found");
-    }
-
-    channel.members = channel.members.filter(
-      (member) => member.toString() !== userId.toString()
-    );
-
-    // Also remove from participants if present
-    if (channel.participants) {
-      channel.participants = channel.participants.filter(
-        (participant) => participant.toString() !== userId.toString()
-      );
-    }
-
-    await channel.save();
-    return channel;
-  } catch (error) {
-    console.error("Error removing member from channel:", error);
-    throw error;
-  }
-};
-
+/** Someone left the project or workspace. Their messages stay. */
+export const leaveChannels = (scope, userId) => ChatChannel.updateMany(scope, { $pull: { members: userId, unreadCounts: { user: userId } } });

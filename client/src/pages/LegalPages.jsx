@@ -5,8 +5,8 @@ function Legal({ title, updated, children }) {
   return (
     <div className="br">
       <BrandNav />
-      <main id="main" className="br-wrap" style={{ maxWidth: 680, padding: "80px 24px" }}>
-        <h1 style={{ fontSize: 36, margin: 0 }}>{title}</h1>
+      <main id="main" className="br-wrap" style={{ maxWidth: 680, paddingBlock: 48 }}>
+        <h1 style={{ fontSize: 32, margin: 0 }}>{title}</h1>
         <p className="br-sub" style={{ margin: "8px 0 40px" }}>Last updated {updated}</p>
         <div className="br-legal">{children}</div>
         <p style={{ marginTop: 48 }}><Link to="/">Back to home</Link></p>

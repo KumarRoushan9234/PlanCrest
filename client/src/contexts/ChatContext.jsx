@@ -1,61 +1,63 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { createContext, useContext, useState, useCallback } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useFeatures } from "../hooks/useFeatures";
+import { useLive } from "../hooks/useLive";
+import chatService from "../services/chatService";
+import { useAuth } from "./AuthContext";
+import { useWorkspace } from "./WorkspaceContext";
 
-const ChatContext = createContext();
+const ChatContext = createContext(null);
 
-export const useChat = () => {
-  const context = useContext(ChatContext);
-  if (!context) {
-    throw new Error("useChat must be used within a ChatProvider");
-  }
-  return context;
-};
+/** The workspace's channels, kept current for the sidebar's unread badge and the chat page. */
+export const useChat = () => useContext(ChatContext);
 
-export const ChatProvider = ({ children }) => {
-  const [totalUnreadCount, setTotalUnreadCount] = useState(0);
-  const [unreadCounts, setUnreadCounts] = useState({});
+export function ChatProvider({ children }) {
+  const { user } = useAuth();
+  const { currentWorkspace } = useWorkspace();
+  const has = useFeatures();
+  const workspaceId = user && has("chat") ? currentWorkspace?._id : undefined;
+  const [channels, setChannels] = useState(null); // null while loading
+  const [failed, setFailed] = useState(false);
+  const reading = useRef(null); // the channel on screen
 
-  const updateUnreadCount = useCallback((channelId, count) => {
-    setUnreadCounts((prev) => {
-      const newCounts = { ...prev, [channelId]: count };
-      const total = Object.values(newCounts).reduce((sum, c) => sum + c, 0);
-      setTotalUnreadCount(total);
-      return newCounts;
-    });
-  }, []);
+  const reload = useCallback(async () => {
+    if (!workspaceId) return;
+    try {
+      const { data } = await chatService.getWorkspaceChannels(workspaceId);
+      setChannels(data);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, [workspaceId]);
 
-  const incrementUnread = useCallback((channelId) => {
-    setUnreadCounts((prev) => {
-      const current = prev[channelId] || 0;
-      const newCount = current + 1;
-      const newCounts = { ...prev, [channelId]: newCount };
-      const total = Object.values(newCounts).reduce((sum, c) => sum + c, 0);
-      setTotalUnreadCount(total);
-      return newCounts;
-    });
-  }, []);
+  useEffect(() => {
+    setChannels(null);
+    reload();
+  }, [reload]);
 
-  const markAsRead = useCallback((channelId) => {
-    updateUnreadCount(channelId, 0);
-  }, [updateUnreadCount]);
-
-  const setTotalUnread = useCallback((count) => {
-    setTotalUnreadCount(count);
-  }, []);
-
-  return (
-    <ChatContext.Provider
-      value={{
-        totalUnreadCount,
-        unreadCounts,
-        updateUnreadCount,
-        incrementUnread,
-        markAsRead,
-        setTotalUnread,
-      }}
-    >
-      {children}
-    </ChatContext.Provider>
+  const change = useCallback((id, patch) => setChannels((list) => list?.map((c) => (c._id === id ? { ...c, ...patch(c) } : c))), []);
+  const markRead = useCallback(
+    (id) => {
+      change(id, () => ({ unreadCount: 0 }));
+      chatService.markAsRead(id).catch(() => {});
+    },
+    [change]
   );
-};
 
+  useLive((event) => {
+    if (event.type === "channels_changed" || event.type === "reconnected") reload();
+    if (event.type !== "new_message" || !event.channelId) return;
+    if (!channels?.some((c) => c._id === event.channelId)) return void reload();
+    const mine = event.message.sender?._id === user?._id;
+    const seen = reading.current === event.channelId && document.visibilityState === "visible";
+    if (seen && !mine) markRead(event.channelId);
+    else if (!seen && !mine) change(event.channelId, (c) => ({ unreadCount: c.unreadCount + 1 }));
+  });
+
+  const value = useMemo(
+    () => ({ channels, failed, reload, change, markRead, setChannels, reading, unread: channels?.reduce((sum, c) => sum + c.unreadCount, 0) || 0 }),
+    [channels, failed, reload, change, markRead]
+  );
+  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+}

@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Gauge } from "lucide-react";
 import Layout from "../components/common-afterauth/Layout";
-import TeamNav from "../components/shell/TeamNav";
+import SectionTabs from "../components/shell/SectionTabs";
+import { TEAM_TABS } from "../components/shell/navConfig";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { productivityService } from "../services/productivityService";
-import { maskId } from "../utils/idMasker";
+import { taskPath } from "../utils/links";
 import { Avatar, Badge, Card, EmptyState, KpiStrip, PageHead, Skeleton, formatDate } from "../components/ui";
 
 const CAPACITY_HOURS = 40;
@@ -26,8 +27,8 @@ export default function WorkloadPage() {
   return (
     <Layout>
       <div className="pc-page">
-        <TeamNav />
-        <PageHead title="Workload" />
+        <PageHead title="Team" />
+        <SectionTabs tabs={TEAM_TABS} label="Team" />
         {data === null ? (
           <Skeleton h={240} />
         ) : (
@@ -52,8 +53,8 @@ export default function WorkloadPage() {
                         <button className="pc-row" style={{ padding: "12px 16px" }} onClick={() => setOpen(open === p.user._id ? null : p.user._id)} aria-expanded={open === p.user._id}>
                           <Avatar user={p.user} />
                           <span className="grow"><b>{p.user.name}</b><small>{p.open} open · {p.estimatedHours ? `${Math.round(p.estimatedHours)}h estimated` : "no estimates"}</small></span>
-                          <span style={{ width: 160, height: 8, borderRadius: 4, background: "var(--panel2, var(--line))", overflow: "hidden" }} aria-hidden>
-                            <span style={{ display: "block", height: "100%", width: `${(p.open / maxOpen) * 100}%`, background: over || p.overdue ? "var(--red, #e5675f)" : "var(--blue, #4d8dff)" }} />
+                          <span style={{ width: "clamp(48px, 15vw, 160px)", height: 8, borderRadius: 4, background: "var(--track)", overflow: "hidden" }} aria-hidden>
+                            <span style={{ display: "block", height: "100%", width: `${(p.open / maxOpen) * 100}%`, background: over || p.overdue ? "var(--red)" : "var(--blue)" }} />
                           </span>
                           {p.overdue > 0 && <Badge tone="red">{p.overdue} overdue</Badge>}
                           {over && <Badge tone="yellow">Over {CAPACITY_HOURS}h</Badge>}
@@ -62,7 +63,7 @@ export default function WorkloadPage() {
                           <ul className="pc-list" style={{ padding: "0 16px 12px 56px" }}>
                             {p.tasks.map((t) => (
                               <li key={t._id}>
-                                <Link className="pc-row" to={`/project/${maskId(t.project)}/task/${maskId(t._id)}`}>
+                                <Link className="pc-row" to={taskPath(t)}>
                                   <span className="grow"><b>{t.taskKey}</b> <small>{t.title}</small></span>
                                   {t.dueDate && <small>{formatDate(t.dueDate, { month: "short", day: "numeric" })}</small>}
                                 </Link>

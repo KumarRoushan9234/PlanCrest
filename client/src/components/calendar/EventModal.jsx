@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import toast from "react-hot-toast";
-import { Link } from "react-router-dom";
 import { Trash2, Video } from "lucide-react";
 import { calendarService } from "../../services";
 import { useAuth } from "../../contexts/AuthContext";
 import { useProject } from "../../contexts/ProjectContext";
 import { useWorkspace } from "../../contexts/WorkspaceContext";
-import { Avatar, Badge, Button, Field, Modal } from "../ui";
+import { useInstance } from "../../contexts/InstanceContext";
+import { useFeatures } from "../../hooks/useFeatures";
+import { integrationsApi } from "../../services/integrationsApi";
+import { Avatar, Badge, Banner, Button, Field, Modal, cn, confirm } from "../ui";
 import { CATEGORIES } from "./calendarUtils";
+
+const ANSWERS = { accepted: "Yes", tentative: "Maybe", declined: "No" };
 
 const toLocal = (value, allDay) => {
   const d = new Date(value);
@@ -29,9 +32,23 @@ export default function EventModal({ open, onClose, event, initialDate, onChange
   const editing = Boolean(event?._id);
   const [form, setForm] = useState(blank(new Date()));
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [google, setGoogle] = useState(false); // is this person's Google Calendar connected?
+  const { config } = useInstance();
+  const has = useFeatures();
+  const workspaceId = currentWorkspace._id;
+
+  useEffect(() => {
+    if (!open || editing || !has("integrations")) return;
+    integrationsApi
+      .catalog(workspaceId)
+      .then(({ providers }) => setGoogle(providers.some((p) => p.id === "google_calendar" && p.connections.length > 0)))
+      .catch(() => setGoogle(false));
+  }, [open, editing, has, workspaceId]);
 
   useEffect(() => {
     if (!open) return;
+    setErrors({});
     if (editing) {
       setForm({
         title: event.title || "",
@@ -77,118 +94,110 @@ export default function EventModal({ open, onClose, event, initialDate, onChange
     };
   };
 
-  const save = async (e) => {
-    e?.preventDefault();
+  const save = async () => {
     const data = payload();
-    if (!data.title) return toast.error("Give the event a title");
-    if (!(data.endDate >= data.startDate)) return toast.error("The end can't be before the start");
+    const problems = {};
+    if (!data.title) problems.title = "Give the event a title";
+    if (!(data.endDate >= data.startDate)) problems.end = "Ends before it starts";
+    if (data.meetingLink && !/^https?:\/\//i.test(data.meetingLink)) problems.meetingLink = "Start with https://";
+    setErrors(problems);
+    if (Object.keys(problems).length) return;
     setBusy(true);
     try {
       if (editing) await calendarService.updateEvent(event._id, data);
       else await calendarService.createEvent(currentWorkspace._id, data);
-      toast.success(editing ? "Event updated" : "Event created");
       onChanged();
       onClose();
     } catch (err) {
-      toast.error(err?.error || "Couldn't save the event");
+      setErrors({ form: err?.error || "Couldn't save the event" });
     } finally {
       setBusy(false);
     }
   };
 
   const remove = async () => {
-    if (!window.confirm("Delete this event?")) return;
+    if (!(await confirm({ title: `Delete “${event.title}”?`, body: "It is removed for everyone invited." }))) return;
     try {
       await calendarService.deleteEvent(event._id);
-      toast.success("Event deleted");
       onChanged();
       onClose();
     } catch (err) {
-      toast.error(err?.error || "Couldn't delete the event");
+      setErrors({ form: err?.error || "Couldn't delete the event" });
     }
   };
 
   const respond = async (response) => {
     try {
       await calendarService.respondToEvent(currentWorkspace._id, event._id, response);
-      toast.success(`Marked as ${response}`);
       onChanged();
       onClose();
     } catch (err) {
-      toast.error(err?.error || "Couldn't update your response");
+      setErrors({ form: err?.error || "Couldn't save your answer" });
     }
   };
+
+  const allDay = (e) => setForm((f) => ({ ...f, allDay: e.target.checked, start: toLocal(f.start, e.target.checked), end: toLocal(f.end, e.target.checked) }));
+  const type = form.allDay ? "date" : "datetime-local";
 
   return (
     <Modal
       open={open}
       onClose={onClose}
+      onSubmit={save}
       title={editing ? "Event" : "New event"}
       size="wide"
       footer={
         <>
-          {editing && <Button variant="danger" icon={Trash2} onClick={remove} style={{ marginRight: "auto" }}>Delete</Button>}
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={save}>{editing ? "Save changes" : "Create event"}</Button>
+          {editing && <Button type="button" variant="danger" icon={Trash2} className="first" onClick={remove}>Delete</Button>}
+          <Button type="button" onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={busy}>{editing ? "Save" : "Create event"}</Button>
         </>
       }
     >
-      <form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-        <Field label="Title"><input className="pc-input lg" autoFocus value={form.title} onChange={set("title")} placeholder="Sprint planning" maxLength={200} /></Field>
-
-        {myRsvp && (
-          <div className="pc-banner info" style={{ gap: 10 }}>
-            <span style={{ flex: 1 }}>You're invited. Your response: <b>{myRsvp.response || "pending"}</b></span>
-            {["accepted", "tentative", "declined"].map((r) => <Button key={r} size="sm" onClick={() => respond(r)}>{r === "accepted" ? "Accept" : r === "declined" ? "Decline" : "Maybe"}</Button>)}
+      {errors.form && <Banner tone="error">{errors.form}</Banner>}
+      {myRsvp && (
+        <Field label="Going?">
+          <div className="pc-chips">
+            {Object.entries(ANSWERS).map(([value, label]) => <button key={value} type="button" className={cn("pc-chip", myRsvp.response === value && "on")} aria-pressed={myRsvp.response === value} onClick={() => respond(value)}>{label}</button>)}
           </div>
-        )}
-
-        <label className="pc-check"><input type="checkbox" checked={form.allDay} onChange={(e) => setForm((f) => ({ ...f, allDay: e.target.checked, start: toLocal(f.start, e.target.checked), end: toLocal(f.end, e.target.checked) }))} /> All day</label>
-        <div className="pc-grid pc-cols-2">
-          <Field label="Starts"><input type={form.allDay ? "date" : "datetime-local"} className="pc-input" value={form.start} onChange={set("start")} /></Field>
-          <Field label="Ends"><input type={form.allDay ? "date" : "datetime-local"} className="pc-input" value={form.end} onChange={set("end")} /></Field>
-        </div>
-        <div className="pc-grid pc-cols-2">
-          <Field label="Type">
-            <select className="pc-select" value={form.category} onChange={set("category")}>
-              {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-            </select>
-          </Field>
-          <Field label="Project (optional)">
+        </Field>
+      )}
+      <Field label="Title" error={errors.title}><input className="pc-input" autoFocus value={form.title} onChange={set("title")} maxLength={200} /></Field>
+      <label className="pc-check"><input type="checkbox" checked={form.allDay} onChange={allDay} /> All day</label>
+      <div className="pc-grid pc-cols-2">
+        <Field label="Starts"><input type={type} className="pc-input" value={form.start} onChange={set("start")} /></Field>
+        <Field label="Ends" error={errors.end}><input type={type} className="pc-input" value={form.end} onChange={set("end")} /></Field>
+        <Field label="Type">
+          <select className="pc-select" value={form.category} onChange={set("category")}>{CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}</select>
+        </Field>
+        {projects.length > 0 && (
+          <Field label="Project">
             <select className="pc-select" value={form.project} onChange={set("project")}>
               <option value="">None</option>
               {projects.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
             </select>
           </Field>
-        </div>
-        <div className="pc-grid pc-cols-2">
-          <Field label="Location"><input className="pc-input" value={form.location} onChange={set("location")} placeholder="Room or address" /></Field>
-          <Field label="Meeting link">
-            <input className="pc-input" value={form.meetingLink} onChange={set("meetingLink")} placeholder="https://meet.google.com/…" />
-          </Field>
-        </div>
-        <Field label="Description"><textarea className="pc-textarea" value={form.description} onChange={set("description")} /></Field>
+        )}
+        <Field label="Location"><input className="pc-input" value={form.location} onChange={set("location")} /></Field>
+        <Field label="Meeting link" error={errors.meetingLink}><input type="url" className="pc-input" value={form.meetingLink} onChange={set("meetingLink")} placeholder="https://" /></Field>
+      </div>
+      <Field label="Description"><textarea className="pc-textarea" value={form.description} onChange={set("description")} /></Field>
 
-        <Field label={`Attendees${form.attendees.length ? ` · ${form.attendees.length}` : ""}`}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {people.length === 0 && <span className="pc-dim">No one else in this workspace yet.</span>}
+      {people.length > 0 && (
+        <Field label="People">
+          <div className="pc-chips">
             {people.map((p) => (
-              <button type="button" key={p._id} className={`pc-chip ${form.attendees.includes(p._id) ? "on" : ""}`} onClick={() => toggleAttendee(p._id)} aria-pressed={form.attendees.includes(p._id)}>
+              <button type="button" key={p._id} className={cn("pc-chip", form.attendees.includes(p._id) && "on")} onClick={() => toggleAttendee(p._id)} aria-pressed={form.attendees.includes(p._id)}>
                 <Avatar user={p} size="sm" /> {p.name}
               </button>
             ))}
           </div>
         </Field>
+      )}
 
-        {!editing && (
-          <div style={{ display: "grid", gap: 8 }}>
-            <label className="pc-check"><input type="checkbox" checked={form.sendInvitations} onChange={set("sendInvitations")} /> Email invitations to attendees</label>
-            <label className="pc-check"><input type="checkbox" checked={form.syncToGoogleCalendar} onChange={set("syncToGoogleCalendar")} /> Also add to my Google Calendar <Badge>needs the Google Calendar integration</Badge></label>
-          </div>
-        )}
-        {editing && event.externalProvider === "google" && <Badge tone="blue"><Video size={11} /> Synced with Google Calendar</Badge>}
-        <button type="submit" hidden />
-      </form>
+      {!editing && config?.email && form.attendees.length > 0 && <label className="pc-check"><input type="checkbox" checked={form.sendInvitations} onChange={set("sendInvitations")} /> Email them an invitation</label>}
+      {!editing && google && <label className="pc-check"><input type="checkbox" checked={form.syncToGoogleCalendar} onChange={set("syncToGoogleCalendar")} /> Add to my Google Calendar</label>}
+      {editing && event.externalProvider === "google" && <Badge tone="blue"><Video size={12} /> Synced with Google Calendar</Badge>}
     </Modal>
   );
 }

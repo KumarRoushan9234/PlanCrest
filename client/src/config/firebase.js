@@ -1,24 +1,22 @@
-import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+let ready;
 
 /**
- * Google sign-in is optional. Fill in the VITE_FIREBASE_* variables in
- * client/.env (and FIREBASE_PROJECT_ID on the server) to enable it.
+ * Firebase is large and only Google sign-in needs it. It downloads when the button appears, not on
+ * the click: browsers block a popup that opens after a long download.
  */
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+export const loadFirebaseAuth = (settings) => {
+  ready ??= Promise.all([import("firebase/app"), import("firebase/auth")]).then(([{ initializeApp }, auth]) => ({
+    ...auth,
+    client: auth.getAuth(initializeApp(settings)),
+  }));
+  return ready;
 };
 
-export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId
-);
-
-const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
-
-export const auth = app ? getAuth(app) : null;
-export const googleProvider = app ? new GoogleAuthProvider() : null;
-
-export default app;
+/** Opens Google's popup and returns a token for the server to verify. The server's cookie is the session, not Firebase's. */
+export const getGoogleIdToken = async (settings) => {
+  const { client, signInWithPopup, signOut, GoogleAuthProvider } = await loadFirebaseAuth(settings);
+  const { user } = await signInWithPopup(client, new GoogleAuthProvider());
+  const token = await user.getIdToken();
+  await signOut(client);
+  return token;
+};

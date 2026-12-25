@@ -208,7 +208,5 @@ calendarEventSchema.methods.isPast = function () {
   return this.endDate < now;
 };
 
-console.log("✅ CalendarEvent model initialized");
-
 export default mongoose.model("CalendarEvent", calendarEventSchema);
 

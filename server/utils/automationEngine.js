@@ -1,14 +1,13 @@
 import Automation from "../models/automation.js";
 import Task from "../models/task.js";
-import TaskAssignment from "../models/taskAssignment.js";
 import Comment from "../models/comment.js";
 import Notification from "../models/notification.js";
-import Column from "../models/column.js";
 import Project from "../models/project.js";
 import { createTaskRecord, findDefaultColumn } from "./taskFactory.js";
+import { isFeatureOn } from "./instance.js";
+import { assignPerson } from "./taskPeople.js";
+import { TASK_STATUSES, applyStatus } from "./taskStatus.js";
 
-const STATUS_COLUMN_TYPE = { backlog: "backlog", todo: "todo", in_progress: "in_progress", in_review: "review", done: "done" };
-const STATUSES = ["backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled"];
 const PRIORITIES = ["low", "medium", "high"];
 
 const nextDate = (from, { frequency, interval = 1 }) => {
@@ -22,12 +21,7 @@ const nextDate = (from, { frequency, interval = 1 }) => {
 const applyAction = async (action, task, actorId, project) => {
   switch (action.type) {
     case "set_status": {
-      if (!STATUSES.includes(action.value) || task.status === action.value) return;
-      task.status = action.value;
-      task.completedAt = action.value === "done" ? new Date() : null;
-      const type = STATUS_COLUMN_TYPE[action.value];
-      const column = type && (await Column.findOne({ board: task.board, type }));
-      if (column) task.column = column._id;
+      if (TASK_STATUSES.includes(action.value)) await applyStatus(task, action.value);
       return;
     }
     case "set_priority":
@@ -38,11 +32,7 @@ const applyAction = async (action, task, actorId, project) => {
       return;
     case "assign_user":
       if (!action.value) return;
-      await TaskAssignment.updateOne(
-        { task: task._id, user: action.value, role: "assignee" },
-        { $set: { status: "active", project: task.project, assignedBy: actorId } },
-        { upsert: true }
-      );
+      await assignPerson({ task, assigneeId: action.value, actorId });
       return;
     case "add_comment":
       if (!action.value) return;
@@ -78,6 +68,7 @@ const applyAction = async (action, task, actorId, project) => {
  */
 export const runAutomations = async (taskId, event, actorId) => {
   try {
+    if (!isFeatureOn("automations")) return;
     const task = await Task.findById(taskId);
     if (!task) return;
     const rules = await Automation.find({ project: task.project, enabled: true, "trigger.type": event.type });

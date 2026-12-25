@@ -3,7 +3,7 @@ import toast from "react-hot-toast";
 import { Plus, Trash2, UserPlus } from "lucide-react";
 import { projectService } from "../../services/projectService";
 import { useWorkspace } from "../../contexts/WorkspaceContext";
-import { Avatar, Badge, Button, Card, CardHead, EmptyState, Modal, SearchBox, Skeleton } from "../ui";
+import { Avatar, Badge, Button, Card, CardHead, EmptyState, Modal, SearchBox, Skeleton, confirm } from "../ui";
 
 const ROLES = [
   { value: "admin", label: "Admin" },
@@ -58,11 +58,10 @@ export default function MembersTab({ project, canManage }) {
   };
 
   const remove = async (member) => {
-    if (!window.confirm(`Remove ${member.user?.name} from this project?`)) return;
+    if (!(await confirm({ title: `Remove ${member.user?.name} from ${project.name}?`, action: "Remove" }))) return;
     try {
       await projectService.removeProjectMember(project._id, member.user._id);
       setMembers((list) => list.filter((m) => m._id !== member._id));
-      toast.success("Member removed");
     } catch (e) {
       toast.error(e?.error || "Couldn't remove the member");
     }
@@ -140,18 +139,19 @@ export default function MembersTab({ project, canManage }) {
       <Modal
         open={adding}
         onClose={() => setAdding(false)}
+        onSubmit={add}
         title="Add members"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
-            <Button variant="primary" loading={busy} disabled={!picked.length} onClick={add}>Add {picked.length || ""}</Button>
+            <Button type="button" onClick={() => setAdding(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={busy} disabled={!picked.length}>Add {picked.length || ""}</Button>
           </>
         }
       >
         <SearchBox value={query} onChange={setQuery} placeholder="Search workspace members" autoFocus />
-        <div style={{ display: "grid", gap: 2, maxHeight: 320, overflowY: "auto" }}>
+        <div className="pc-list tall">
           {candidates.length === 0 ? (
-            <p className="pc-muted" style={{ margin: "12px 0", textAlign: "center" }}>Everyone in the workspace is already on this project.</p>
+            <p className="pc-muted" style={{ margin: "12px 0", textAlign: "center" }}>{query ? "Nobody found" : "Everyone is already here"}</p>
           ) : (
             candidates.map((u) => (
               <label key={u._id} className="pc-row" style={{ cursor: "pointer" }}>

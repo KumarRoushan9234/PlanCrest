@@ -10,6 +10,8 @@
  *         "workspace" shared by the workspace, managed by owners and admins
  */
 
+import { publicUrl } from "../config/env.js";
+
 export const CATEGORIES = [
   { id: "google", name: "Google Workspace", description: "Calendar, Drive, Meet and Gmail" },
   { id: "code", name: "Source control", description: "Repositories, issues and pull requests" },
@@ -155,7 +157,7 @@ export const missingEnv = (provider) => (provider.env || []).filter((key) => !pr
 export const isConfigured = (provider) => missingEnv(provider).length === 0;
 
 /** Public base URL of this API, used to build OAuth redirect and webhook URLs. */
-export const apiBaseUrl = () => (process.env.API_PUBLIC_URL || `http://localhost:${process.env.PORT || 8000}`).replace(/\/$/, "");
+export const apiBaseUrl = () => (process.env.API_PUBLIC_URL || publicUrl()).replace(/\/$/, "");
 
 /** The redirect URI to register at the provider (one per OAuth group). */
 export const redirectUri = (group) => `${apiBaseUrl()}/api/integrations/${group}/callback`;

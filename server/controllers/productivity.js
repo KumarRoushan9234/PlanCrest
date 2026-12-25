@@ -230,7 +230,7 @@ export const setRecurrence = async (req, res) => {
   try {
     const frequency = ["none", "daily", "weekly", "monthly"].includes(req.body?.frequency) ? req.body.frequency : "none";
     const interval = Math.min(365, Math.max(1, Number(req.body?.interval) || 1));
-    const task = await Task.findByIdAndUpdate(req.params.taskId, { recurrence: { frequency, interval } }, { new: true }).select("recurrence");
+    const task = await Task.findByIdAndUpdate(req.params.taskId, { recurrence: { frequency, interval } }, { returnDocument: "after" }).select("recurrence");
     res.json({ success: true, data: task.recurrence });
   } catch (error) {
     fail(res, error, "Failed to save the repeat setting");
@@ -251,7 +251,7 @@ export const setCustomFieldDefs = async (req, res) => {
         options: f.type === "select" ? (f.options || []).map((o) => String(o).trim()).filter(Boolean).slice(0, 30) : [],
       }))
       .filter((f) => f.name);
-    const project = await Project.findByIdAndUpdate(req.params.projectId, { customFieldDefs: fields }, { new: true }).select("customFieldDefs");
+    const project = await Project.findByIdAndUpdate(req.params.projectId, { customFieldDefs: fields }, { returnDocument: "after" }).select("customFieldDefs");
     res.json({ success: true, data: project.customFieldDefs });
   } catch (error) {
     fail(res, error, "Failed to save custom fields");
@@ -325,7 +325,7 @@ export const updateAutomation = async (req, res) => {
     if (rule === null) return res.status(400).json({ error: "Invalid automation" });
     const patch = { ...rule };
     if (typeof req.body?.enabled === "boolean") patch.enabled = req.body.enabled;
-    const updated = await Automation.findOneAndUpdate({ _id: req.params.automationId, project: req.params.projectId }, patch, { new: true });
+    const updated = await Automation.findOneAndUpdate({ _id: req.params.automationId, project: req.params.projectId }, patch, { returnDocument: "after" });
     if (!updated) return res.status(404).json({ error: "Automation not found" });
     res.json({ success: true, data: updated });
   } catch (error) {

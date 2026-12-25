@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { Archive, Settings } from "lucide-react";
+import { Archive, Settings, Upload } from "lucide-react";
 import { projectService } from "../../services/projectService";
-import { Button, Card, CardHead, Field } from "../ui";
-
-const COLORS = ["#2563eb", "#7c5ce0", "#3fb97f", "#e8a93a", "#e5675f", "#0ea5e9", "#ec4899", "#64748b"];
+import { taskService } from "../../services";
+import { announceTaskChange } from "../task/useOpenTask";
+import { Button, Card, CardHead, Field, confirm } from "../ui";
+import ColorPicker from "./ColorPicker";
+import { PROJECT_COLORS } from "./projectLook";
 
 export default function SettingsTab({ project, onSaved, onArchived }) {
   const [form, setForm] = useState({
@@ -12,7 +14,7 @@ export default function SettingsTab({ project, onSaved, onArchived }) {
     description: project.description || "",
     status: project.status || "active",
     privacy: project.privacy || "public",
-    color: project.color || COLORS[0],
+    color: project.color || PROJECT_COLORS[0].value,
   });
   const [busy, setBusy] = useState(false);
   const dirty = ["name", "description", "status", "privacy", "color"].some((k) => (form[k] ?? "") !== (project[k] ?? ""));
@@ -34,8 +36,27 @@ export default function SettingsTab({ project, onSaved, onArchived }) {
     }
   };
 
+  const file = useRef(null);
+  const [importing, setImporting] = useState(false);
+  const importFile = async (e) => {
+    const [chosen] = e.target.files;
+    e.target.value = ""; // choosing the same file again should run again
+    if (!chosen) return;
+    if (chosen.size > 1.5 * 1024 * 1024) return toast.error("That file is over 1.5 MB. Split it and import the parts.");
+    setImporting(true);
+    try {
+      const { data } = await taskService.importTasks(project._id, await chosen.text());
+      toast.success(`Imported ${data.imported} ${data.imported === 1 ? "task" : "tasks"}`);
+      announceTaskChange();
+    } catch (err) {
+      toast.error(err?.error || "Couldn't import that file");
+    } finally {
+      setImporting(false);
+    }
+  };
+
   const archive = async () => {
-    if (!window.confirm(`Archive “${project.name}”? It will disappear from your projects list.`)) return;
+    if (!(await confirm({ title: `Archive “${project.name}”?`, body: "You can restore it from the Projects page.", action: "Archive" }))) return;
     try {
       await projectService.deleteProject(project._id);
       toast.success("Project archived");
@@ -64,20 +85,14 @@ export default function SettingsTab({ project, onSaved, onArchived }) {
                 <option value="completed">Completed</option>
               </select>
             </Field>
-            <Field label="Visibility">
+            <Field label="Who can see it">
               <select className="pc-select" value={form.privacy} onChange={set("privacy")}>
-                <option value="public">Public</option>
-                <option value="private">Private</option>
+                <option value="public">Everyone in the workspace</option>
+                <option value="private">Only people added to it</option>
               </select>
             </Field>
           </div>
-          <Field label="Color">
-            <div className="pc-chips">
-              {COLORS.map((c) => (
-                <button key={c} type="button" onClick={() => setForm((f) => ({ ...f, color: c }))} aria-label={`Color ${c}`} aria-pressed={form.color === c} style={{ width: 26, height: 26, borderRadius: 7, border: form.color === c ? "2px solid #fff" : "2px solid transparent", background: c, cursor: "pointer" }} />
-              ))}
-            </div>
-          </Field>
+          <Field label="Colour"><ColorPicker value={form.color} onChange={(color) => setForm((f) => ({ ...f, color }))} /></Field>
           <div>
             <Button type="submit" variant="primary" loading={busy} disabled={!dirty}>Save changes</Button>
           </div>
@@ -85,8 +100,13 @@ export default function SettingsTab({ project, onSaved, onArchived }) {
       </Card>
 
       <Card>
-        <CardHead icon={Archive} title="Danger zone" tone="red" />
-        <p className="pc-muted" style={{ margin: "0 0 12px", fontSize: 13 }}>Archiving hides the project and its board from everyone. Tasks and history are kept.</p>
+        <CardHead icon={Upload} title="Import tasks" />
+        <Button icon={Upload} loading={importing} onClick={() => file.current?.click()}>Choose a CSV file</Button>
+        <input ref={file} type="file" accept=".csv,text/csv" onChange={importFile} hidden />
+      </Card>
+
+      <Card>
+        <CardHead icon={Archive} title="Archive" />
         <Button variant="danger" icon={Archive} onClick={archive}>Archive project</Button>
       </Card>
     </div>

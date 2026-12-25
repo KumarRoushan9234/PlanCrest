@@ -5,7 +5,9 @@ import { Activity, AlertTriangle, CalendarRange, FolderKanban, LayoutGrid, List,
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import Layout from "../components/common-afterauth/Layout";
 import KanbanBoard from "../components/board/KanbanBoard";
-import TaskTable from "../components/board/TaskTable";
+import { groupByStatus } from "../components/board/statusGroups";
+import TaskList from "../components/task/TaskList";
+import { announceTaskChange, useOpenTask, useTaskChanges } from "../components/task/useOpenTask";
 import ActivityFeed from "../components/activity/ActivityFeed";
 import MembersTab from "../components/project/MembersTab";
 import AutomationsTab from "../components/project/AutomationsTab";
@@ -13,21 +15,20 @@ import TimelineView from "../components/board/TimelineView";
 import SettingsTab from "../components/project/SettingsTab";
 import { projectService } from "../services/projectService";
 import { taskService } from "../services";
-import { maskId, unmaskId } from "../utils/idMasker";
-import { Badge, Banner, Button, Card, EmptyState, KpiStrip, PRIORITY_META, PageHead, Progress, SearchBox, Seg, Skeleton, STATUS_META, Tabs, num } from "../components/ui";
+import { readId } from "../utils/links";
+import { Badge, Banner, Button, Card, EmptyState, PRIORITY_META, PageHead, SearchBox, Seg, Skeleton, STATUS_META, Tabs } from "../components/ui";
 
 const PROJECT_STATUS = { active: ["Active", "green"], on_hold: ["On hold", "amber"], completed: ["Completed", "blue"], archived: ["Archived", ""] };
 
 const ProjectDetail = () => {
   const { workspaceMembers } = useWorkspace();
-  const { maskedId } = useParams();
-  const projectId = unmaskId(maskedId);
+  const projectId = readId(useParams().projectId);
+  const openTask = useOpenTask();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") || "board";
 
   const [project, setProject] = useState(null);
-  const [stats, setStats] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [activity, setActivity] = useState(null);
   const [error, setError] = useState("");
@@ -36,14 +37,14 @@ const ProjectDetail = () => {
   const [query, setQuery] = useState("");
   const [priority, setPriority] = useState("all");
 
+  const canEdit = project?.userRole !== "viewer";
   const canManage = project?.userRole === "owner" || project?.userRole === "admin";
   const setTab = (value) => setParams(value === "board" ? {} : { tab: value }, { replace: true });
 
   const loadProject = useCallback(async () => {
     try {
-      const [p, s] = await Promise.all([projectService.getProject(projectId), projectService.getProjectStats(projectId)]);
-      setProject(p.data);
-      setStats(s.data);
+      const res = await projectService.getProject(projectId);
+      setProject(res.data);
     } catch (e) {
       setError(e?.error || "This project doesn't exist or you don't have access to it.");
     }
@@ -57,6 +58,8 @@ const ProjectDetail = () => {
       toast.error(e?.error || "Couldn't load tasks");
     }
   }, [projectId]);
+
+  useTaskChanges(loadTasks);
 
   useEffect(() => {
     setLoading(true);
@@ -77,20 +80,15 @@ const ProjectDetail = () => {
   }, [tasks, query, priority]);
 
   const changeStatus = async (task, status) => {
-    if (task.status === status) return;
-    const previous = tasks;
     setTasks((list) => list.map((t) => (t._id === task._id ? { ...t, status } : t)));
     try {
       await taskService.updateTaskStatus(task._id, status);
-      toast.success(`Moved to ${STATUS_META[status].label}`, { duration: 1800 });
-      projectService.getProjectStats(projectId).then((r) => setStats(r.data)).catch(() => {});
     } catch (e) {
-      setTasks(previous);
       toast.error(e?.error || "Couldn't move the task");
     }
+    announceTaskChange();
   };
 
-  const openTask = (t) => navigate(`/project/${maskId(projectId)}/task/${maskId(t._id)}`);
   const newTask = () => window.dispatchEvent(new CustomEvent("pc:modal", { detail: { name: "task", projectId } }));
 
   if (error) {
@@ -125,46 +123,33 @@ const ProjectDetail = () => {
           crumbs={[{ label: "Projects", to: "/projects" }, { label: project.name }]}
           title={
             <span className="inline-flex items-center gap-3" style={{ flexWrap: "wrap" }}>
-              <span className="pc-ico lg" style={{ color, background: `${color}22`, boxShadow: `inset 0 0 0 1px ${color}33` }}>
-                <FolderKanban size={18} />
-              </span>
+              <span className="pc-dot lg" style={{ background: color }} />
               {project.name}
-              <span className="pc-mono pc-dim" style={{ fontSize: 13, fontWeight: 400 }}>{project.key}</span>
-              <Badge tone={statusTone}>{statusLabel}</Badge>
+              <span className="pc-mono pc-dim" style={{ fontSize: 14, fontWeight: 400 }}>{project.key}</span>
+              {project.status !== "active" && <Badge tone={statusTone}>{statusLabel}</Badge>}
             </span>
           }
-          sub={project.description}
         >
-          <Button variant="primary" icon={Plus} onClick={newTask}>New task</Button>
+          {canEdit && <Button variant="primary" icon={Plus} onClick={newTask}>New task</Button>}
         </PageHead>
-
-        <KpiStrip
-          items={[
-            { label: "Tasks", value: num(stats?.totalTasks), hl: true },
-            { label: "Completed", value: `${stats?.progressRate ?? 0}%` },
-            { label: "Overdue", value: num(stats?.overdueTasks), bad: stats?.overdueTasks > 0 },
-            { label: "Members", value: num(stats?.totalMembers) },
-          ]}
-        />
-        <Progress value={stats?.progressRate ?? 0} />
 
         <Tabs
           value={tab}
           onChange={setTab}
           tabs={[
-            { value: "board", label: "Tasks", icon: <LayoutGrid size={14} />, count: tasks.length },
-            { value: "members", label: "Members", icon: <Users size={14} /> },
-            { value: "activity", label: "Activity", icon: <Activity size={14} /> },
-            { value: "automations", label: "Automations", icon: <Zap size={14} /> },
-            ...(canManage ? [{ value: "settings", label: "Settings", icon: <Settings size={14} /> }] : []),
+            { value: "board", label: "Tasks" },
+            { value: "members", label: "Members" },
+            { value: "activity", label: "Activity" },
+            { value: "automations", label: "Automations" },
+            ...(canManage ? [{ value: "settings", label: "Settings" }] : []),
           ]}
         />
 
         {tab === "board" && (
           <>
             <div className="pc-toolbar">
-              <SearchBox value={query} onChange={setQuery} placeholder="Search tasks" />
-              <select className="pc-select" style={{ width: "auto" }} value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Filter by priority">
+              <SearchBox value={query} onChange={setQuery} placeholder="Filter" />
+              <select className="pc-select auto" value={priority} onChange={(e) => setPriority(e.target.value)} aria-label="Filter by priority">
                 <option value="all">Any priority</option>
                 {Object.entries(PRIORITY_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </select>
@@ -173,18 +158,14 @@ const ProjectDetail = () => {
             </div>
             {tasks.length === 0 ? (
               <Card>
-                <EmptyState icon={FolderKanban} title="No tasks in this project yet" action={<Button variant="primary" icon={Plus} onClick={newTask}>Add the first task</Button>}>
-                  Capture work as tasks, then drag them across the board as they progress.
-                </EmptyState>
+                <EmptyState icon={FolderKanban} title="No tasks in this project yet" action={canEdit && <Button variant="primary" icon={Plus} onClick={newTask}>Add the first task</Button>} />
               </Card>
             ) : view === "board" ? (
-              <KanbanBoard tasks={visible} onMove={changeStatus} onOpen={openTask} />
+              <KanbanBoard tasks={visible} onMove={canEdit ? changeStatus : undefined} onOpen={openTask} />
             ) : view === "timeline" ? (
               <TimelineView tasks={visible} onOpen={openTask} />
             ) : (
-              <Card pad={false} flush>
-                <TaskTable tasks={visible} onOpen={openTask} onStatus={changeStatus} />
-              </Card>
+              <TaskList groups={groupByStatus(visible).filter((g) => g.tasks.length)} onOpen={openTask} onStatus={canEdit ? changeStatus : undefined} />
             )}
           </>
         )}

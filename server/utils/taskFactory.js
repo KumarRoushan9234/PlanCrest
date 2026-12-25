@@ -1,3 +1,4 @@
+import Project from "../models/project.js";
 import Task from "../models/task.js";
 import Column from "../models/column.js";
 import Board from "../models/board.js";
@@ -19,6 +20,20 @@ export const findDefaultColumn = async (projectId) => {
 };
 
 /**
+ * Reserve the next task number in one atomic step. Starts from the highest
+ * existing number so projects created before the counter existed keep counting.
+ */
+const reserveTaskNumber = async (projectId) => {
+  const latest = await Task.findOne({ project: projectId }).sort({ taskNumber: -1 }).select("taskNumber").lean();
+  const project = await Project.findByIdAndUpdate(
+    projectId,
+    [{ $set: { taskCounter: { $add: [{ $max: ["$taskCounter", latest?.taskNumber ?? 0] }, 1] } } }],
+    { returnDocument: "after", updatePipeline: true }
+  ).select("taskCounter");
+  return project.taskCounter;
+};
+
+/**
  * Create a task with its sequential key (e.g. WEB-12) and discussion thread.
  * Callers are responsible for permission checks.
  */
@@ -31,13 +46,12 @@ export const createTaskRecord = async ({
   priority,
   status,
   dueDate,
+  startDate,
+  estimatedTime,
   labels,
   boardId,
 }) => {
-  const latestTask = await Task.findOne({ project: project._id })
-    .sort({ taskNumber: -1 })
-    .limit(1);
-  const taskNumber = latestTask ? latestTask.taskNumber + 1 : 1;
+  const taskNumber = await reserveTaskNumber(project._id);
 
   const task = new Task({
     title,
@@ -50,6 +64,8 @@ export const createTaskRecord = async ({
     priority: priority || "medium",
     status: status || "todo",
     dueDate,
+    startDate,
+    estimatedTime,
     labels: labels || [],
     createdBy: userId,
   });

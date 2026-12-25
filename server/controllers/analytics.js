@@ -18,17 +18,11 @@ export const getWorkspaceAnalytics = async (req, res) => {
     const { workspaceId } = req.params;
     const { timeRange = "30d" } = req.query;
 
-    console.log(`\n📊 Fetching workspace analytics: ${workspaceId}`);
-    console.log(`📅 Time range: ${timeRange}`);
-
     // Calculate date range
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 30;
     startDate.setDate(startDate.getDate() - days);
-
-    console.log(`📅 From: ${startDate.toISOString()}`);
-    console.log(`📅 To: ${endDate.toISOString()}`);
 
     // Fetch all analytics data
     const [taskMetrics, teamPerformance, timeTracking, calendarMetrics] = await Promise.all([
@@ -64,8 +58,6 @@ export const getWorkspaceAnalytics = async (req, res) => {
       },
     };
 
-    console.log(`✅ Workspace analytics calculated successfully`);
-
     res.json({
       success: true,
       data: analytics,
@@ -84,9 +76,6 @@ export const getProjectAnalytics = async (req, res) => {
   try {
     const { projectId } = req.params;
     const { timeRange = "30d" } = req.query;
-
-    console.log(`\n📊 Fetching project analytics: ${projectId}`);
-    console.log(`📅 Time range: ${timeRange}`);
 
     const endDate = new Date();
     const startDate = new Date();
@@ -124,8 +113,6 @@ export const getProjectAnalytics = async (req, res) => {
       },
     };
 
-    console.log(`✅ Project analytics calculated successfully`);
-
     res.json({
       success: true,
       data: analytics,
@@ -144,9 +131,6 @@ export const getUserPerformance = async (req, res) => {
   try {
     const { userId } = req.params;
     const { timeRange = "30d" } = req.query;
-
-    console.log(`\n📊 Fetching user performance: ${userId}`);
-    console.log(`📅 Time range: ${timeRange}`);
 
     const endDate = new Date();
     const startDate = new Date();
@@ -176,8 +160,6 @@ export const getUserPerformance = async (req, res) => {
       },
     };
 
-    console.log(`✅ User performance calculated successfully`);
-
     res.json({
       success: true,
       data: performance,
@@ -195,8 +177,6 @@ export const getUserPerformance = async (req, res) => {
 export const getTaskDistribution = async (req, res) => {
   try {
     const { projectId } = req.params;
-
-    console.log(`\n📊 Fetching task distribution for project: ${projectId}`);
 
     const Task = (await import("../models/task.js")).default;
     const TaskAssignment = (await import("../models/taskAssignment.js")).default;
@@ -241,8 +221,6 @@ export const getTaskDistribution = async (req, res) => {
     distribution.byAssignee = Object.values(assigneeCounts);
     distribution.unassigned = tasks.length - assignments.length;
 
-    console.log(`✅ Task distribution calculated successfully`);
-
     res.json({
       success: true,
       data: distribution,
@@ -262,9 +240,6 @@ export const getBurnupChartData = async (req, res) => {
     const { projectId } = req.params;
     const { timeRange = "90d" } = req.query;
 
-    console.log(`\n📈 Fetching burnup chart data for project: ${projectId}`);
-    console.log(`📅 Time range: ${timeRange}`);
-
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 90;
@@ -275,8 +250,6 @@ export const getBurnupChartData = async (req, res) => {
       startDate: startDate.toISOString(),
       endDate: endDate.toISOString(),
     });
-
-    console.log(`✅ Burnup chart data generated successfully`);
 
     res.json({
       success: true,
@@ -297,9 +270,6 @@ export const getVelocityChartData = async (req, res) => {
     const { projectId } = req.params;
     const { timeRange = "90d", period = "week" } = req.query;
 
-    console.log(`\n🚀 Fetching velocity chart data for project: ${projectId}`);
-    console.log(`📅 Time range: ${timeRange}, Period: ${period}`);
-
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 90;
@@ -311,8 +281,6 @@ export const getVelocityChartData = async (req, res) => {
       endDate: endDate.toISOString(),
       period,
     });
-
-    console.log(`✅ Velocity chart data generated successfully`);
 
     res.json({
       success: true,
@@ -333,8 +301,6 @@ export const getTimeTrackingAnalytics = async (req, res) => {
     const { workspaceId } = req.params;
     const { timeRange = "30d", userId, projectId } = req.query;
 
-    console.log(`\n⏱️ Fetching time tracking analytics for workspace: ${workspaceId}`);
-
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 30;
@@ -347,8 +313,6 @@ export const getTimeTrackingAnalytics = async (req, res) => {
       startDate,
       endDate,
     });
-
-    console.log(`✅ Time tracking analytics calculated successfully`);
 
     res.json({
       success: true,
@@ -369,8 +333,6 @@ export const getTeamPerformanceAnalytics = async (req, res) => {
     const { workspaceId } = req.params;
     const { timeRange = "30d" } = req.query;
 
-    console.log(`\n👥 Fetching team performance for workspace: ${workspaceId}`);
-
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 30;
@@ -381,8 +343,6 @@ export const getTeamPerformanceAnalytics = async (req, res) => {
       startDate,
       endDate,
     });
-
-    console.log(`✅ Team performance calculated successfully`);
 
     res.json({
       success: true,
@@ -403,8 +363,6 @@ export const getCalendarAnalytics = async (req, res) => {
     const { workspaceId } = req.params;
     const { timeRange = "30d" } = req.query;
 
-    console.log(`\n📅 Fetching calendar analytics for workspace: ${workspaceId}`);
-
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 30;
@@ -415,8 +373,6 @@ export const getCalendarAnalytics = async (req, res) => {
       startDate: startDate.toISOString(),
       endDate: endDate.toISOString(),
     });
-
-    console.log(`✅ Calendar analytics calculated successfully`);
 
     res.json({
       success: true,
@@ -436,11 +392,7 @@ export const getEventAnalytics = async (req, res) => {
   try {
     const { eventId } = req.params;
 
-    console.log(`\n📊 Fetching event analytics: ${eventId}`);
-
     const eventMetrics = await calculateEventMetrics(eventId);
-
-    console.log(`✅ Event analytics calculated successfully`);
 
     res.json({
       success: true,
@@ -461,8 +413,6 @@ export const generateComprehensiveReport = async (req, res) => {
     const { workspaceId } = req.params;
     const { timeRange = "30d" } = req.query;
 
-    console.log(`\n📑 Generating comprehensive report for workspace: ${workspaceId}`);
-
     const endDate = new Date();
     const startDate = new Date();
     const days = parseInt(timeRange.replace("d", "")) || 30;
@@ -474,8 +424,6 @@ export const generateComprehensiveReport = async (req, res) => {
       endDate: endDate.toISOString(),
     });
 
-    console.log(`✅ Comprehensive report generated successfully`);
-
     res.json({
       success: true,
       data: report,
@@ -485,8 +433,6 @@ export const generateComprehensiveReport = async (req, res) => {
     res.status(500).json({ error: "Failed to generate comprehensive report" });
   }
 };
-
-console.log("✅ Analytics controller initialized");
 
 export default {
   getWorkspaceAnalytics,

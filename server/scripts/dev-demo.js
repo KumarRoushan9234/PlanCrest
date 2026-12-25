@@ -7,6 +7,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import dotenv from "dotenv";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 
@@ -26,9 +27,15 @@ const mongod = await MongoMemoryServer.create();
 process.env.DATABASE = mongod.getUri("plancrest-demo");
 process.env.JWT_SECRET ||= "demo-secret-demo-secret-demo-secret-1234";
 process.env.NODE_ENV = "development";
-// Never send real email from a demo run
-process.env.EMAIL_USER = "";
-process.env.EMAIL_PASS = "";
+process.env.PLANCREST_DEMO ||= "open";
+// A demo never uses the developer's own services: nothing from the settings files
+// gets through. What you put on the command line (an AI key, say) still works.
+const own = ["../.env", "../config.local.json"].map((name) => new URL(name, import.meta.url)).filter((url) => fs.existsSync(url));
+for (const url of own) {
+  const text = fs.readFileSync(url, "utf8");
+  const names = url.pathname.endsWith(".json") ? Object.keys(JSON.parse(text)) : Object.keys(dotenv.parse(text));
+  for (const name of names) process.env[name] ??= "";
+}
 
 await mongoose.connect(process.env.DATABASE);
 const { seedDemo } = await import("./seed-demo.js");

@@ -1,118 +1,28 @@
-import React, { useMemo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import ChannelItem from "./ChannelItem";
-import { EmptyState } from "../shared/index";
-import { Hash } from "lucide-react";
+import { Hash, Lock } from "lucide-react";
+import { channelName } from "../../../utils/channelName";
+import { Avatar, cn } from "../../ui";
 
-/**
- * Channel List Component
- * Container for all channels
- */
-const ChannelList = ({
-  channels = [],
-  selectedChannel,
-  onSelectChannel,
-  unreadCounts = {},
-  searchQuery = "",
-  onDeleteChannel,
-  showChannelMenu,
-  setShowChannelMenu,
-}) => {
-  // Filter channels by search query
-  const filteredChannels = useMemo(() => {
-    if (!searchQuery) return channels;
-
-    const query = searchQuery.toLowerCase();
-    return channels.filter(
-      (channel) =>
-        channel.name.toLowerCase().includes(query) ||
-        channel.description?.toLowerCase().includes(query)
-    );
-  }, [channels, searchQuery]);
-
-  // Group channels by category
-  const groupedChannels = useMemo(() => {
-    const groups = {
-      project: [],
-      feature: [],
-      team: [],
-      direct: [],
-      group: [],
-      workspace: [],
-    };
-
-    filteredChannels.forEach((channel) => {
-      if (groups[channel.category]) {
-        groups[channel.category].push(channel);
-      }
-    });
-
-    return groups;
-  }, [filteredChannels]);
-
-  if (filteredChannels.length === 0) {
-    return (
-      <EmptyState
-        icon={Hash}
-        title="No channels found"
-        description={
-          searchQuery
-            ? "Try a different search term"
-            : "Create a channel to get started"
-        }
-      />
-    );
-  }
-
+export default function ChannelList({ label, channels, selectedId, onSelect, currentUserId }) {
   return (
-    <div
-      className="flex-1 overflow-y-auto p-2"
-      style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
-    >
-      <style>{`
-        div::-webkit-scrollbar {
-          display: none;
-        }
-      `}</style>
-      <AnimatePresence>
-        {Object.entries(groupedChannels).map(([category, categoryChannels]) => {
-          if (categoryChannels.length === 0) return null;
-
+    <section>
+      <h3 className="pc-navlabel">{label}</h3>
+      <ul className="pc-channels">
+        {channels.map((channel) => {
+          const person = channel.category === "direct" && channel.participants?.find((p) => p._id !== currentUserId);
+          const selected = selectedId === channel._id;
+          const unread = channel.unreadCount;
+          const Icon = channel.type === "private" ? Lock : Hash;
           return (
-            <motion.div
-              key={category}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ staggerChildren: 0.05 }}
-            >
-              {categoryChannels.map((channel, index) => (
-                <motion.div
-                  key={channel._id}
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.05 }}
-                >
-                  <ChannelItem
-                    channel={channel}
-                    isSelected={selectedChannel?._id === channel._id}
-                    onClick={() => {
-                      setShowChannelMenu(null);
-                      onSelectChannel(channel);
-                    }}
-                    unreadCount={unreadCounts[channel._id] || 0}
-                    onDelete={onDeleteChannel}
-                    showMenu={showChannelMenu === channel._id}
-                    onMenuClick={setShowChannelMenu}
-                  />
-                </motion.div>
-              ))}
-            </motion.div>
+            <li key={channel._id}>
+              <button className={cn("pc-navitem", selected && "active", unread > 0 && "unread")} aria-current={selected || undefined} onClick={() => onSelect(channel)}>
+                {person ? <Avatar user={person} size="sm" /> : <Icon size={16} />}
+                <span className="name">{channelName(channel, currentUserId)}</span>
+                {unread > 0 && <span className="badge" aria-label={`${unread} unread`}>{unread > 99 ? "99+" : unread}</span>}
+              </button>
+            </li>
           );
         })}
-      </AnimatePresence>
-    </div>
+      </ul>
+    </section>
   );
-};
-
-export default ChannelList;
+}

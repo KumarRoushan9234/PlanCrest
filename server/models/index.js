@@ -23,9 +23,6 @@ export { default as ChatThread } from "./chatThread.js";
 // Documentation Models
 export { default as Document } from "./document.js";
 
-// Client Portal Models
-export { default as ClientPortal } from "./clientPortal.js";
-export { default as ClientUser } from "./clientUser.js";
 
 // Supporting Models
 export { default as Attachment } from "./attachment.js";
@@ -37,4 +34,5 @@ export { default as Connector } from "./connector.js";
 
 // Calendar Models
 export { default as CalendarEvent } from "./calendarEvent.js";
-export { default as CalendarShare } from "./calendarShare.js";
+export { default as Instance } from "./instance.js";
+export { default as StoredFile } from "./storedFile.js";

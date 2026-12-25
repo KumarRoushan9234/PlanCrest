@@ -1,97 +1,89 @@
 import crypto from "crypto";
 import User from "../models/user.js";
+import WorkspaceInvitation from "../models/workspaceInvitation.js";
+import { hashToken, isEmail, normalizeEmail, passwordProblem, sanitizeUser } from "../utils/accounts.js";
 import { hashPassword, comparePassword } from "../utils/auth.js";
-import { sendSimpleEmail } from "../utils/mailService.js";
-import { setAuthCookie, clearAuthCookie, signSessionToken } from "../utils/session.js";
+import { acceptFor } from "./invitations.js";
+import { getInstance, needsSetup } from "../utils/instance.js";
+import { isEmailConfigured, messageEmail, sendSimpleEmail } from "../utils/mailService.js";
+import { clearAuthCookie, startSession } from "../utils/session.js";
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 60 * 60 * 1000;
-const MIN_PASSWORD_LENGTH = 8;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const generateCode = () => crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
-const hashCode = (code) => crypto.createHash("sha256").update(String(code).trim()).digest("hex");
-const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
-
-const codeEmail = ({ heading, intro, code, expiry }) => `
-  <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 20px; text-align: center;">
-      <h1 style="color: white; margin: 0;">${heading}</h1>
-    </div>
-    <div style="padding: 30px; background: #f8f9fa;">
-      <p style="color: #666; line-height: 1.6; margin-bottom: 20px;">${intro}</p>
-      <div style="background: #fff; padding: 30px; border-radius: 8px; text-align: center; margin: 20px 0;">
-        <div style="font-size: 32px; font-weight: bold; color: #667eea; letter-spacing: 8px;">${code}</div>
-      </div>
-      <p style="color: #666; line-height: 1.6; font-size: 14px;">
-        This code expires in ${expiry}. If you didn't request it, you can ignore this email.
-      </p>
-    </div>
-  </div>
-`;
 
 const sendVerificationEmail = (email, code) =>
   sendSimpleEmail({
     to: email,
     subject: "Verify your email - PlanCrest",
-    html: codeEmail({
-      heading: "Welcome to PlanCrest!",
-      intro: "Use the code below to verify your email address:",
-      code,
-      expiry: "24 hours",
-    }),
+    html: messageEmail({ heading: "Verify your email", lines: ["Enter this code to finish creating your account. It works for 24 hours."], code }),
     text: `Your PlanCrest verification code is ${code}. It expires in 24 hours.`,
   });
 
-const sanitizeUser = (user) => {
-  const data = user.toObject ? user.toObject() : { ...user };
-  delete data.password;
-  delete data.verificationCode;
-  delete data.verificationCodeExpires;
-  delete data.passwordResetCode;
-  delete data.passwordResetCodeExpires;
-  return data;
+/** Someone holding an invitation link was let in by whoever sent it. */
+const findInvitation = (token, email) =>
+  token ? WorkspaceInvitation.findOne({ token: String(token), email, status: "pending", expiresAt: { $gt: new Date() } }) : null;
+
+/** Why this person can't create their own account here, or null. */
+const joinProblem = (instance, email, invitation) => {
+  if (invitation || instance.join === "anyone") return null;
+  if (instance.join === "domain" && instance.joinDomain && email.endsWith(`@${instance.joinDomain}`)) return null;
+  return instance.join === "domain"
+    ? `Only people with an @${instance.joinDomain} address can create an account here`
+    : "Accounts here are created by an admin. Ask them to add you.";
 };
 
 export const register = async (req, res) => {
   try {
-    const name = String(req.body.name || "").trim();
+    const name = String(req.body.name || "").trim().slice(0, 100);
     const email = normalizeEmail(req.body.email);
     const { password } = req.body;
 
-    if (!name || !EMAIL_RE.test(email) || typeof password !== "string") {
-      return res.status(400).json({ error: "Name, a valid email, and a password are required" });
-    }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return res
-        .status(400)
-        .json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
-    }
+    if (!name || !isEmail(email)) return res.status(400).json({ error: "Name, a valid email, and a password are required" });
+    const problem = passwordProblem(password);
+    if (problem) return res.status(400).json({ error: problem });
+    if (await needsSetup()) return res.status(409).json({ error: "PlanCrest hasn't been set up yet", code: "SETUP_NEEDED" });
+
+    const instance = await getInstance();
+    const invitation = await findInvitation(req.body.invite, email);
+    const refused = joinProblem(instance, email, invitation);
+    if (refused) return res.status(403).json({ error: refused, code: "INVITE_ONLY" });
 
     const existingUser = await User.findOne({ email });
-    if (existingUser?.isVerified) {
+    if (existingUser && (existingUser.isVerified || existingUser.signInToken)) {
       return res.status(400).json({ error: "Email already exists" });
+    }
+
+    // Nothing to check the address with when email is off, so the join setting is the only gate
+    const verified = Boolean(invitation) || !isEmailConfigured();
+    if (verified && !invitation && instance.join === "domain") {
+      return res.status(503).json({ error: "New accounts need email to be set up on this server first. Ask an admin to add you." });
     }
 
     const code = generateCode();
     const fields = {
       name,
       password: await hashPassword(password),
-      verificationCode: hashCode(code),
-      verificationCodeExpires: new Date(Date.now() + VERIFICATION_TTL_MS),
+      isVerified: verified,
+      emailUnchecked: verified && !invitation ? true : undefined,
+      verificationCode: verified ? "" : hashToken(code),
+      verificationCodeExpires: verified ? undefined : new Date(Date.now() + VERIFICATION_TTL_MS),
     };
 
     // An unverified account can be re-registered (e.g. the first email never arrived)
-    if (existingUser) {
-      Object.assign(existingUser, fields);
-      await existingUser.save();
-    } else {
-      await User.create({ ...fields, email, isVerified: false });
+    const user = existingUser || new User({ email });
+    user.set(fields);
+    await user.save();
+
+    if (invitation) await acceptFor(invitation.token, user._id);
+    if (verified) {
+      const token = startSession(req, res, user);
+      return res.json({ ...sanitizeUser(user), token, signedIn: true });
     }
 
     const emailResult = await sendVerificationEmail(email, code);
     if (!emailResult.success) {
-      console.error("Failed to send verification email:", emailResult.error);
       return res.json({
         message: "Account created but the verification email could not be sent. Try resending it.",
         warning: "Email delivery failed",
@@ -111,7 +103,7 @@ export const resendVerification = async (req, res) => {
 
     if (user && !user.isVerified) {
       const code = generateCode();
-      user.verificationCode = hashCode(code);
+      user.verificationCode = hashToken(code);
       user.verificationCodeExpires = new Date(Date.now() + VERIFICATION_TTL_MS);
       await user.save();
       await sendVerificationEmail(email, code);
@@ -135,7 +127,7 @@ export const verifyEmail = async (req, res) => {
 
     const user = await User.findOne({
       email,
-      verificationCode: hashCode(code),
+      verificationCode: hashToken(code),
       verificationCodeExpires: { $gt: new Date() },
     });
     if (!user) return res.status(400).json({ error: "Invalid or expired code" });
@@ -171,10 +163,12 @@ export const login = async (req, res) => {
       return res.status(400).json({ error: "Email not verified" });
     }
 
-    const token = signSessionToken(user);
-    setAuthCookie(res, token);
+    if (user.deactivatedAt) {
+      return res.status(403).json({ error: "This account has been deactivated. Ask an admin to turn it back on." });
+    }
 
-    res.json({ ...sanitizeUser(user), token });
+    await User.updateOne({ _id: user._id }, { lastActive: new Date() });
+    res.json({ ...sanitizeUser(user), token: startSession(req, res, user) });
   } catch (err) {
     console.error("Login error:", err);
     res.status(500).json({ error: "Something went wrong. Please try again." });
@@ -182,7 +176,7 @@ export const login = async (req, res) => {
 };
 
 export const logout = async (req, res) => {
-  clearAuthCookie(res);
+  clearAuthCookie(req, res);
   res.set("Cache-Control", "no-store");
   return res.json({ success: true, message: "Signout success" });
 };
@@ -202,24 +196,22 @@ export const currentUser = async (req, res) => {
 
 export const forgotPassword = async (req, res) => {
   try {
+    if (!isEmailConfigured()) {
+      return res.status(503).json({ error: "This server can't send email. Ask an admin for a new sign-in link.", code: "EMAIL_OFF" });
+    }
     const email = normalizeEmail(req.body.email);
     const user = await User.findOne({ email });
 
     if (user) {
       const code = generateCode();
-      user.passwordResetCode = hashCode(code);
+      user.passwordResetCode = hashToken(code);
       user.passwordResetCodeExpires = new Date(Date.now() + RESET_TTL_MS);
       await user.save();
 
       const emailResult = await sendSimpleEmail({
         to: email,
         subject: "Reset your password - PlanCrest",
-        html: codeEmail({
-          heading: "Password Reset Request",
-          intro: "Use the code below to reset your password:",
-          code,
-          expiry: "1 hour",
-        }),
+        html: messageEmail({ heading: "Reset your password", lines: ["Enter this code to choose a new password. It works for 1 hour. If you didn't ask for it, ignore this email."], code }),
         text: `Your PlanCrest password reset code is ${code}. It expires in 1 hour.`,
       });
       if (!emailResult.success) {
@@ -246,15 +238,12 @@ export const resetPassword = async (req, res) => {
     if (!email || !code || typeof newPassword !== "string") {
       return res.status(400).json({ error: "All fields are required." });
     }
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
-      return res
-        .status(400)
-        .json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
-    }
+    const problem = passwordProblem(newPassword);
+    if (problem) return res.status(400).json({ error: problem });
 
     const user = await User.findOne({
       email,
-      passwordResetCode: hashCode(code),
+      passwordResetCode: hashToken(code),
       passwordResetCodeExpires: { $gt: new Date() },
     });
     if (!user) {
@@ -266,6 +255,7 @@ export const resetPassword = async (req, res) => {
     user.passwordResetCodeExpires = undefined;
     // Completing a reset proves ownership of the inbox
     user.isVerified = true;
+    user.sessionVersion += 1;
     await user.save();
 
     res.json({ ok: true, message: "Password reset successful." });
@@ -285,12 +275,12 @@ export const updateProfile = async (req, res) => {
     }
 
     const updateData = { name: String(name).trim() };
-    if (gender && ["male", "female", "not specified"].includes(gender)) {
+    if (gender && ["male", "female", "other", "not specified"].includes(gender)) {
       updateData.gender = gender;
     }
 
     const updatedUser = await User.findByIdAndUpdate(userId, updateData, {
-      new: true,
+      returnDocument: "after",
       runValidators: true,
     });
 
@@ -319,11 +309,8 @@ export const changePassword = async (req, res) => {
         .json({ error: "Both current and new passwords are required." });
     }
 
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({
-        error: `New password must be at least ${MIN_PASSWORD_LENGTH} characters long.`,
-      });
-    }
+    const problem = passwordProblem(newPassword);
+    if (problem) return res.status(400).json({ error: problem });
 
     const user = await User.findById(userId);
     if (!user) {
@@ -336,7 +323,10 @@ export const changePassword = async (req, res) => {
     }
 
     user.password = await hashPassword(newPassword);
+    user.sessionVersion += 1;
     await user.save();
+    // Every other session is now signed out; keep this one
+    startSession(req, res, user);
 
     res.json({ message: "Password changed successfully" });
   } catch (error) {

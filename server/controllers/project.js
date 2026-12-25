@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Project from "../models/project.js";
 import ProjectMember from "../models/projectMember.js";
 import ProjectTemplate from "../models/projectTemplate.js";
@@ -10,8 +11,37 @@ import Workspace from "../models/workspace.js";
 import User from "../models/user.js";
 import { updateLastSelectedProject, updateLastSelectedBoard, updateLastSelectedColumn } from "../utils/lastSelected.js";
 import { sendProjectCreatedEmail } from "../utils/emailTemplates.js";
-import { createDefaultChannels } from "../utils/channelHelpers.js";
+import { createDefaultChannels, joinProjectChannels, leaveChannels } from "../utils/channelHelpers.js";
 import { getAccessibleProjects } from "../utils/projectAccess.js";
+
+const ARCHIVED_KEY_MARK = "~";
+const MAX_KEY_LENGTH = 20;
+
+/** Keys are unique in a workspace. An archived project gives its key up when a new one wants it. */
+const freeArchivedKey = async (workspaceId, key) => {
+  const holder = await Project.findOne({ workspace: workspaceId, key: String(key).toUpperCase(), status: "archived" });
+  if (!holder) return;
+  const suffix = ARCHIVED_KEY_MARK + String(holder._id).slice(-6).toUpperCase();
+  holder.key = holder.key.slice(0, MAX_KEY_LENGTH - suffix.length) + suffix;
+  await holder.save();
+};
+
+/** GET /api/workspaces/:workspaceId/projects/archived (admins) */
+export const getArchivedProjects = async (req, res) => {
+  const projects = await Project.find({ workspace: req.params.workspaceId, status: "archived" }).select("name key color updatedAt").sort({ updatedAt: -1 }).lean();
+  res.json({ success: true, data: projects });
+};
+
+/** POST /api/projects/:projectId/restore */
+export const restoreProject = async (req, res) => {
+  const { project } = req;
+  if (project.status !== "archived") return res.status(400).json({ error: "This project isn't archived" });
+  const original = project.key.split(ARCHIVED_KEY_MARK)[0];
+  if (original !== project.key && !(await Project.exists({ workspace: project.workspace._id, key: original }))) project.key = original;
+  project.status = "active";
+  await project.save();
+  return res.json({ success: true, data: { _id: project._id, name: project.name, key: project.key } });
+};
 
 /**
  * Create a new project
@@ -28,7 +58,7 @@ export const createProject = async (req, res) => {
       return res.status(400).json({ error: "Project name and key are required" });
     }
 
-    // Check if key already exists in workspace
+    await freeArchivedKey(workspaceId, key);
     const existingProject = await Project.findOne({
       workspace: workspaceId,
       key: key.toUpperCase(),
@@ -121,7 +151,6 @@ export const createProject = async (req, res) => {
     });
 
     // Send email notification to all workspace members about new project
-    console.log(`\n📧 Sending project created emails to workspace members`);
     try {
       const workspaceMembers = await WorkspaceMember.find({
         workspace: workspaceId,
@@ -137,11 +166,9 @@ export const createProject = async (req, res) => {
           creator,
           members: workspaceMembers,
         });
-        console.log(`✅ Project created emails sent to ${workspaceMembers.length} workspace members`);
       }
     } catch (emailError) {
       console.error(`⚠️ Failed to send project created emails:`, emailError.message);
-      console.log(`📧 Email service is currently unavailable. Project creation will continue without email notifications.`);
       // Don't fail the request if email fails
     }
 
@@ -195,7 +222,8 @@ export const getWorkspaceProjects = async (req, res) => {
             overdue: {
               $sum: {
                 $cond: [
-                  { $and: [{ $in: ["$status", OPEN] }, { $lt: ["$dueDate", new Date()] }, { $ne: ["$dueDate", null] }] },
+                  // $gt null is false for missing dates, which $lt alone would count as overdue
+                  { $and: [{ $in: ["$status", OPEN] }, { $lt: ["$dueDate", new Date()] }, { $gt: ["$dueDate", null] }] },
                   1,
                   0,
                 ],
@@ -370,81 +398,34 @@ export const getProjectMembers = async (req, res) => {
   }
 };
 
-/**
- * Add member to project
- */
-export const addProjectMember = async (req, res) => {
+const PROJECT_ROLES = ["admin", "member", "viewer"];
+
+/** Put workspace members in a project, or bring them back, along with its chat channel. */
+const joinProject = async (project, userIds, role, addedBy) => {
+  const workspace = project.workspace._id ?? project.workspace;
+  const people = await WorkspaceMember.find({ workspace, user: { $in: userIds }, status: "active" }).distinct("user");
+  if (people.length !== new Set(userIds.map(String)).size) return null;
+  for (const user of people) {
+    await ProjectMember.updateOne({ project: project._id, user, status: { $ne: "active" } }, { $set: { status: "active", role, addedBy } }).then(async ({ matchedCount }) => {
+      if (!matchedCount) await ProjectMember.updateOne({ project: project._id, user }, { $setOnInsert: { role, addedBy, status: "active" } }, { upsert: true, setDefaultsOnInsert: true });
+    });
+  }
+  await joinProjectChannels(project._id, people);
+  return ProjectMember.find({ project: project._id, user: { $in: people } }).populate("user", "name email avatar");
+};
+
+/** POST /projects/:projectId/members { userId, role } or { userIds } */
+export const addProjectMembers = async (req, res) => {
   try {
-    const { userId, role, permissions } = req.body;
-    const { projectId } = req.params;
-    const addedBy = req.auth._id;
-
-    // Validation
-    if (!userId || !role) {
-      return res.status(400).json({ error: "User ID and role are required" });
-    }
-
-    // Check if already a member
-    const existingMember = await ProjectMember.findOne({
-      project: projectId,
-      user: userId,
-    });
-
-    if (existingMember) {
-      if (existingMember.status === "removed") {
-        // Reactivate member
-        existingMember.status = "active";
-        existingMember.role = role;
-        if (permissions) existingMember.permissions = { ...existingMember.permissions, ...permissions };
-        await existingMember.save();
-
-        return res.json({
-          success: true,
-          message: "Member reactivated successfully",
-          data: existingMember,
-        });
-      }
-      return res.status(400).json({ error: "User is already a project member" });
-    }
-
-    // Create project member
-    const member = new ProjectMember({
-      project: projectId,
-      user: userId,
-      role,
-      permissions: permissions || {},
-      addedBy,
-    });
-
-    await member.save();
-
-    // Also update workspace member's assigned projects
-    await WorkspaceMember.findOneAndUpdate(
-      {
-        workspace: req.project.workspace,
-        user: userId,
-      },
-      {
-        $addToSet: {
-          assignedProjects: {
-            project: projectId,
-            assignedBy: addedBy,
-            role: role,
-          },
-        },
-      }
-    );
-
-    await member.populate("user", "name email avatar");
-
-    res.status(201).json({
-      success: true,
-      message: "Member added successfully",
-      data: member,
-    });
+    const { userId, userIds = [userId], role = "member" } = req.body;
+    if (!Array.isArray(userIds) || !userIds.length || !userIds.every((id) => mongoose.isValidObjectId(id) && id)) return res.status(400).json({ error: "Choose who to add" });
+    if (!PROJECT_ROLES.includes(role)) return res.status(400).json({ error: "Role must be admin, member or viewer" });
+    const members = await joinProject(req.project, userIds, role, req.auth._id);
+    if (!members) return res.status(400).json({ error: "Everyone added must already be in this workspace" });
+    return res.status(201).json({ success: true, data: userId ? members[0] : members });
   } catch (error) {
-    console.error("Error adding project member:", error);
-    res.status(500).json({ error: "Failed to add project member" });
+    console.error("Error adding project members:", error);
+    return res.status(500).json({ error: "Failed to add project members" });
   }
 };
 
@@ -519,6 +500,8 @@ export const removeProjectMember = async (req, res) => {
 
     member.status = "removed";
     await member.save();
+
+    await leaveChannels({ project: projectId, category: "project" }, userId);
 
     // Remove from workspace member's assigned projects
     await WorkspaceMember.findOneAndUpdate(
@@ -830,6 +813,7 @@ export const createProjectFromTemplate = async (req, res) => {
     }
 
     const projectKey = key || template.key;
+    await freeArchivedKey(workspaceId, projectKey);
     const existingProject = await Project.findOne({
       workspace: workspaceId,
       key: projectKey.toUpperCase(),
@@ -1012,103 +996,6 @@ export const createWorkspaceTemplate = async (req, res) => {
   }
 };
 
-export const addProjectMembers = async (req, res) => {
-  try {
-    const { projectId } = req.params;
-    const { userIds } = req.body;
-    const project = req.project;
-    const userId = req.auth._id;
-    const { workspaceId } = req.params;
-
-    if (!userIds || !Array.isArray(userIds) || userIds.length === 0) {
-      return res.status(400).json({ error: "User IDs array is required" });
-    }
-
-    // First check if all users are workspace members
-    const workspaceMembers = await WorkspaceMember.find({
-      workspace: project.workspace,
-      user: { $in: userIds },
-      status: "active",
-    });
-
-    if (workspaceMembers.length !== userIds.length) {
-      return res.status(400).json({
-        error: "Some users are not members of this workspace",
-      });
-    }
-
-    // Check which users are already active project members
-    const existingMembers = await ProjectMember.find({
-      project: projectId,
-      user: { $in: userIds },
-      status: { $ne: "removed" },
-    }).select("user");
-
-    const existingUserIds = existingMembers.map((m) => m.user.toString());
-    
-    // Find users who were previously removed
-    const removedMembers = await ProjectMember.find({
-      project: projectId,
-      user: { $in: userIds },
-      status: "removed",
-    });
-
-    // Reactivate removed members
-    for (const removedMember of removedMembers) {
-      removedMember.status = "active";
-      removedMember.addedBy = userId;
-      await removedMember.save();
-    }
-
-    // Find truly new users
-    const allExistingUserIds = [...existingUserIds, ...removedMembers.map(m => m.user.toString())];
-    const newUserIds = userIds.filter(
-      (id) => !allExistingUserIds.includes(id.toString())
-    );
-
-    // If all users are already members, return success
-    if (newUserIds.length === 0 && removedMembers.length === 0) {
-      return res.status(200).json({
-        message: "All users are already members of this project",
-        members: existingMembers,
-      });
-    }
-
-    // Insert truly new members
-    let newMembers = [];
-    if (newUserIds.length > 0) {
-      newMembers = await ProjectMember.insertMany(
-        newUserIds.map((uid) => ({
-          project: projectId,
-          user: uid,
-          role: "member",
-          addedBy: userId,
-        }))
-      );
-    }
-
-    // Get all member IDs to populate (new + reactivated)
-    const allMemberIds = [
-      ...newMembers.map((m) => m._id),
-      ...removedMembers.map((m) => m._id)
-    ];
-
-    const populatedMembers = await ProjectMember.find({
-      _id: { $in: allMemberIds },
-    }).populate("user", "name email profilePicture");
-
-    res.status(201).json({
-      success: true,
-      message: removedMembers.length > 0 
-        ? `${newUserIds.length} new member(s) added, ${removedMembers.length} member(s) reactivated` 
-        : `${newUserIds.length} member(s) added`,
-      data: populatedMembers,
-    });
-  } catch (error) {
-    console.error("Error adding project members:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
-};
 
 // Get project activity
 export const getProjectActivity = async (req, res) => {
@@ -1168,30 +1055,3 @@ export const getProjectStats = async (req, res) => {
     res.status(500).json({ error: "Failed to fetch project stats" });
   }
 };
-
-export default {
-  createProject,
-  getWorkspaceProjects,
-  getProject,
-  updateProject,
-  deleteProject,
-  getProjectMembers,
-  addProjectMember,
-  updateProjectMember,
-  removeProjectMember,
-  addProjectMembers,
-  getProjectBoards,
-  createBoard,
-  getBoardColumns,
-  createColumn,
-  updateColumn,
-  deleteColumn,
-  getProjectTemplates,
-  getPreMadeProjects,
-  createProjectFromTemplate,
-  updateProjectSettings,
-  createWorkspaceTemplate,
-  getProjectActivity,
-  getProjectStats,
-};
-

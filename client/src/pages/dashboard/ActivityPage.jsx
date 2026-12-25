@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Activity, AlertTriangle } from "lucide-react";
 import { Layout } from "../../components/common-afterauth";
-import TeamNav from "../../components/shell/TeamNav";
+import SectionTabs from "../../components/shell/SectionTabs";
+import { TEAM_TABS } from "../../components/shell/navConfig";
 import ActivityFeed from "../../components/activity/ActivityFeed";
 import { useProject } from "../../contexts/ProjectContext";
 import { useWorkspace } from "../../contexts/WorkspaceContext";
@@ -73,8 +74,9 @@ const ActivityPage = () => {
 
   return (
     <Layout>
-      <div className="pc-page narrow">
-        <PageHead title="Activity" />
+      <div className="pc-page">
+        <PageHead title="Team" />
+        <SectionTabs tabs={TEAM_TABS} label="Team" />
 
         <div className="pc-toolbar">
           <select className="pc-select" style={{ width: "auto" }} value={filters.type} onChange={set("type")} aria-label="Filter by type">
@@ -97,9 +99,7 @@ const ActivityPage = () => {
           <Skeleton h={320} />
         ) : items.length === 0 ? (
           <Card>
-            <EmptyState icon={Activity} title={filtered ? "Nothing matches these filters" : "No activity yet"}>
-              {filtered ? "Try clearing a filter." : "As your team creates, moves and comments on work, it shows up here."}
-            </EmptyState>
+            <EmptyState icon={Activity} title={filtered ? "Nothing matches these filters" : "No activity yet"} />
           </Card>
         ) : (
           <Card>

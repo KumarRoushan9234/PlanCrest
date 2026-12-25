@@ -19,16 +19,19 @@ import Column from "../models/column.js";
 import Task from "../models/task.js";
 import TaskAssignment from "../models/taskAssignment.js";
 import Subtask from "../models/subtask.js";
+import ChatChannel from "../models/chatChannel.js";
+import ChatMessage from "../models/chatMessage.js";
 import Comment from "../models/comment.js";
 import CalendarEvent from "../models/calendarEvent.js";
 import Notification from "../models/notification.js";
 import ActivityLog from "../models/activityLog.js";
 import { hashPassword } from "../utils/auth.js";
 import { createDefaultChannels, createDefaultWorkspaceChannel } from "../utils/channelHelpers.js";
+import { DEMO_PEOPLE } from "../utils/demo.js";
 import { createTaskRecord } from "../utils/taskFactory.js";
 
 export const DEMO_PASSWORD = "PlanCrest-demo-1";
-export const DEMO_OWNER_EMAIL = "alex@plancrest.demo";
+export const DEMO_OWNER_EMAIL = DEMO_PEOPLE[0].email;
 
 const day = 86400000;
 const at = (offsetDays, hour = 17) => {
@@ -37,12 +40,7 @@ const at = (offsetDays, hour = 17) => {
   return d;
 };
 
-const PEOPLE = [
-  { name: "Alex Morgan", email: DEMO_OWNER_EMAIL, role: "owner", title: "Founder" },
-  { name: "Priya Shah", email: "priya@plancrest.demo", role: "admin", title: "Product Manager" },
-  { name: "Jordan Lee", email: "jordan@plancrest.demo", role: "employee", title: "Frontend Engineer" },
-  { name: "Sam Rivera", email: "sam@plancrest.demo", role: "employee", title: "Designer" },
-];
+const PEOPLE = DEMO_PEOPLE;
 
 const COLUMNS = [
   { name: "Backlog", type: "backlog", color: "#94a3b8", status: "backlog" },
@@ -98,6 +96,28 @@ const PROJECTS = [
     ],
   },
 ];
+
+const DESCRIPTIONS = {
+  "Finalize homepage copy": "Lead with what the product does, then the proof. Keep the hero under twelve words.",
+  "Design pricing page": "Three plans, monthly and yearly. Show the full price before checkout.",
+  "Core Web Vitals pass": "Largest paint is 3.1s on the homepage. Target is under 2.5s on a mid-range phone.",
+  "Push notification service": "One queue for iOS and Android. Respect each person's quiet hours.",
+  "Launch announcement post": "Goes out the morning of launch, with the pricing page linked.",
+};
+
+// project key -> [person, message]
+const MESSAGES = {
+  WEB: [
+    [1, "Option B is in the doc. It says what we do in the first line."],
+    [3, "Pricing page has a yearly toggle now. Can someone check it on a phone?"],
+    [2, "Checked on a Pixel. The toggle wraps under 360px, the rest is good."],
+    [0, "Nice. Fix the wrap and let's ship both on Monday."],
+  ],
+  APP: [
+    [2, "Crash reports are coming through from the beta build."],
+    [1, "Two of them are the same offline bug. I've linked the task."],
+  ],
+};
 
 export async function seedDemo({ log = console.log } = {}) {
   if ((await User.estimatedDocumentCount()) > 0) {
@@ -175,10 +195,11 @@ export async function seedDemo({ log = console.log } = {}) {
         column: columns[colIndex],
         userId: owner._id,
         title,
-        description: `${title}. Part of ${spec.name}.`,
+        description: DESCRIPTIONS[title],
         priority,
         status: COLUMNS[colIndex].status,
         dueDate: dueOffset == null ? undefined : at(dueOffset),
+        startDate: dueOffset == null ? undefined : at(dueOffset - 3 - (title.length % 5), 9),
       });
       // Spread creation times over the last two weeks so charts look lived-in
       const age = (task.taskNumber * 5 + spec.key.charCodeAt(0)) % 14;
@@ -219,6 +240,16 @@ export async function seedDemo({ log = console.log } = {}) {
     await Comment.create({ content, commentOn: { model: "Task", id: hero._id }, project: hero.project, author: users[u]._id, authorModel: "User" });
   }
 
+  for (const project of projects) {
+    const channel = await ChatChannel.findOne({ project: project._id });
+    const lines = MESSAGES[project.key] || [];
+    for (const [i, [person, content]] of lines.entries()) {
+      const createdAt = new Date(Date.now() - (lines.length - i) * 7 * 60000);
+      await ChatMessage.create({ channel: channel._id, sender: users[person]._id, content, createdAt });
+      await ChatChannel.updateOne({ _id: channel._id }, { lastMessageAt: createdAt, lastMessageBy: users[person]._id });
+    }
+  }
+
   const events = [
     ["Sprint planning", 1, 10, 1],
     ["Design review", 2, 15, 1],
@@ -237,9 +268,9 @@ export async function seedDemo({ log = console.log } = {}) {
   }
 
   const notes = [
-    ["task_assigned", "Priya assigned you to “Webinar slides”", "/dashboard/tasks"],
-    ["comment_added", "Jordan commented on “Finalize homepage copy”", "/dashboard/tasks"],
-    ["task_due", "“Onboarding flow” is due today", "/dashboard/tasks"],
+    ["task_assigned", "Priya assigned you to “Webinar slides”", "/dashboard"],
+    ["comment_added", "Jordan commented on “Finalize homepage copy”", "/dashboard"],
+    ["task_due", "“Onboarding flow” is due today", "/dashboard"],
   ];
   for (const [type, title, link] of notes) {
     await Notification.create({ recipient: owner._id, recipientModel: "User", sender: users[1]._id, senderModel: "User", type, title, message: title, link, workspace: workspace._id });

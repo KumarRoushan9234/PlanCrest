@@ -258,12 +258,12 @@ export const seedProjectTemplates = async () => {
     const existingCount = await ProjectTemplate.countDocuments({ isGlobal: true });
     
     if (existingCount > 0) {
-      console.log(`✓ ${existingCount} project templates already exist`);
+      
       return;
     }
 
     await ProjectTemplate.insertMany(defaultTemplates);
-    console.log(`✓ Successfully seeded ${defaultTemplates.length} project templates`);
+    console.log(`Added ${defaultTemplates.length} project templates`);
   } catch (error) {
     console.error("Error seeding project templates:", error);
   }

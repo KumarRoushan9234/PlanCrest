@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { Bell, Camera, Eye, EyeOff, Lock, Monitor, Moon, Palette, Sun, User } from "lucide-react";
+import { Bell, Camera, Lock, Monitor, Moon, Palette, Sun, User } from "lucide-react";
 import Layout from "../components/common-afterauth/Layout";
-import { useAuth } from "../contexts/AuthContext";
+import { PasswordField } from "../components/brand/AuthFields";
+import { errorText, useAuth } from "../contexts/AuthContext";
 import { notificationService, uploadService } from "../services";
 import { getThemePreference, setThemePreference } from "../utils/theme";
-import { Avatar, Badge, Button, Card, CardHead, Field, PageHead, Tabs } from "../components/ui";
+import { Avatar, Button, Card, CardHead, Field, PageHead, Switch, Tabs } from "../components/ui";
 
 const DEFAULT_NOTIFICATIONS = {
   email: { taskAssigned: true, taskDue: true, taskCompleted: false, comments: true, mentions: true, projectCreated: true, deadlineReminder: true, eventReminder: true },
@@ -14,15 +15,14 @@ const DEFAULT_NOTIFICATIONS = {
 };
 
 const NOTIFICATION_LABELS = {
-  taskAssigned: ["Task assigned to me", "When someone assigns you a task."],
-  taskDue: ["Task due soon", "When a task you own is about to be due."],
-  taskCompleted: ["Task completed", "When a task you follow is marked done."],
-  comments: ["Comments", "New comments on tasks you follow."],
-  mentions: ["Mentions", "When someone @mentions you."],
-  projectCreated: ["New projects", "When a project is created in your workspace."],
-  projectInvite: ["Project invitations", "When you're added to a project."],
-  deadlineReminder: ["Deadline reminders", "A heads-up before a deadline."],
-  eventReminder: ["Event reminders", "A heads-up before calendar events."],
+  taskAssigned: "Task assigned to me",
+  taskCompleted: "Task completed",
+  comments: "Comments",
+  mentions: "Mentions",
+  projectCreated: "New projects",
+  projectInvite: "Project invitations",
+  deadlineReminder: "Deadline reminders",
+  eventReminder: "Event reminders",
 };
 
 const THEMES = [
@@ -30,27 +30,6 @@ const THEMES = [
   { value: "dark", label: "Dark", icon: Moon },
   { value: "system", label: "System", icon: Monitor },
 ];
-
-const PasswordField = ({ label, value, onChange, autoComplete }) => {
-  const [show, setShow] = useState(false);
-  return (
-    <Field label={label}>
-      <div style={{ position: "relative" }}>
-        <input className="pc-input" type={show ? "text" : "password"} value={value} onChange={onChange} autoComplete={autoComplete} style={{ paddingRight: 36 }} />
-        <button type="button" className="pc-btn ghost icon sm" style={{ position: "absolute", right: 4, top: 4 }} onClick={() => setShow((s) => !s)} aria-label={show ? "Hide password" : "Show password"}>
-          {show ? <EyeOff size={13} /> : <Eye size={13} />}
-        </button>
-      </div>
-    </Field>
-  );
-};
-
-const Switch = ({ checked, onChange, label }) => (
-  <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={onChange}
-    style={{ width: 34, height: 20, borderRadius: 10, border: "1px solid var(--line)", background: checked ? "var(--blue, #4d8dff)" : "var(--panel2, var(--panel))", position: "relative", flexShrink: 0, cursor: "pointer", padding: 0 }}>
-    <span style={{ position: "absolute", top: 2, left: checked ? 16 : 2, width: 14, height: 14, borderRadius: "50%", background: "#fff", transition: "left .15s" }} />
-  </button>
-);
 
 const ProfileSettingsPage = () => {
   const { user, updateProfile, changePassword, setUserData } = useAuth();
@@ -81,9 +60,9 @@ const ProfileSettingsPage = () => {
     setSaving(true);
     try {
       await updateProfile({ ...profile, name: profile.name.trim() });
-      toast.success("Profile updated");
-    } catch {
-      // the auth context already surfaces the error
+      toast.success("Saved");
+    } catch (error) {
+      toast.error(errorText(error, "Couldn't save your profile"));
     } finally {
       setSaving(false);
     }
@@ -96,10 +75,10 @@ const ProfileSettingsPage = () => {
     setSaving(true);
     try {
       await changePassword({ currentPassword: passwords.current, newPassword: passwords.next });
-      toast.success("Password changed");
       setPasswords({ current: "", next: "", confirm: "" });
-    } catch {
-      // the auth context already surfaces the error
+      toast.success("Password changed");
+    } catch (error) {
+      toast.error(errorText(error, "Couldn't change your password"));
     } finally {
       setSaving(false);
     }
@@ -151,8 +130,8 @@ const ProfileSettingsPage = () => {
       .filter((key) => NOTIFICATION_LABELS[key])
       .map((key) => (
         <div key={key} className="pc-row" style={{ cursor: "default", justifyContent: "space-between" }}>
-          <span className="grow"><b>{NOTIFICATION_LABELS[key][0]}</b><small>{NOTIFICATION_LABELS[key][1]}</small></span>
-          <Switch checked={Boolean(notifications[group][key])} onChange={() => toggle(group, key)} label={NOTIFICATION_LABELS[key][0]} />
+          <span className="grow"><b>{NOTIFICATION_LABELS[key]}</b></span>
+          <Switch checked={Boolean(notifications[group][key])} onChange={() => toggle(group, key)} label={NOTIFICATION_LABELS[key]} />
         </div>
       ));
 
@@ -178,7 +157,6 @@ const ProfileSettingsPage = () => {
               <Avatar user={user} size="xl" />
               <div>
                 <Button icon={Camera} loading={uploading} onClick={() => fileRef.current?.click()}>Change photo</Button>
-                <div className="pc-dim" style={{ marginTop: 6 }}>JPG, PNG or GIF up to 5 MB.</div>
                 <input ref={fileRef} type="file" accept="image/*" hidden onChange={uploadAvatar} />
               </div>
             </div>
@@ -203,7 +181,6 @@ const ProfileSettingsPage = () => {
         {tab === "appearance" && (
           <Card>
             <CardHead icon={Palette} title="Theme" />
-            <p className="pc-muted" style={{ marginTop: 0 }}>Choose how PlanCrest looks. System follows your device setting.</p>
             <div className="pc-grid pc-cols-3">
               {THEMES.map(({ value, label, icon: Icon }) => (
                 <button key={value} type="button" className={`pc-chip ${theme === value ? "on" : ""}`} style={{ justifyContent: "center", padding: "18px 10px", flexDirection: "column", gap: 8 }} aria-pressed={theme === value} onClick={() => pickTheme(value)}>
@@ -222,9 +199,9 @@ const ProfileSettingsPage = () => {
               <p className="pc-muted" style={{ margin: 0 }}>You sign in with Google, so there's no PlanCrest password to change.</p>
             ) : (
               <form onSubmit={savePassword} style={{ display: "grid", gap: 14 }}>
-                <PasswordField label="Current password" value={passwords.current} autoComplete="current-password" onChange={(e) => setPasswords((p) => ({ ...p, current: e.target.value }))} />
-                <PasswordField label="New password" hint="At least 8 characters." value={passwords.next} autoComplete="new-password" onChange={(e) => setPasswords((p) => ({ ...p, next: e.target.value }))} />
-                <PasswordField label="Confirm new password" value={passwords.confirm} autoComplete="new-password" onChange={(e) => setPasswords((p) => ({ ...p, confirm: e.target.value }))} />
+                <PasswordField id="current" label="Current password" value={passwords.current} autoComplete="current-password" onChange={(e) => setPasswords((p) => ({ ...p, current: e.target.value }))} />
+                <PasswordField id="next" label="New password" value={passwords.next} autoComplete="new-password" onChange={(e) => setPasswords((p) => ({ ...p, next: e.target.value }))} />
+                <PasswordField id="confirm" label="Confirm new password" value={passwords.confirm} autoComplete="new-password" onChange={(e) => setPasswords((p) => ({ ...p, confirm: e.target.value }))} />
                 <div><Button variant="primary" type="submit" loading={saving} disabled={!passwords.current || !passwords.next}>Update password</Button></div>
               </form>
             )}
@@ -234,11 +211,11 @@ const ProfileSettingsPage = () => {
         {tab === "notifications" && (
           <div style={{ display: "grid", gap: 16 }}>
             <Card>
-              <CardHead icon={Bell} title="In-app"><Badge>Bell menu</Badge></CardHead>
+              <CardHead icon={Bell} title="In-app"></CardHead>
               <div style={{ display: "grid", gap: 2 }}>{groupRows("inApp")}</div>
             </Card>
             <Card>
-              <CardHead icon={Bell} title="Email"><Badge>Inbox</Badge></CardHead>
+              <CardHead icon={Bell} title="Email"></CardHead>
               <div style={{ display: "grid", gap: 2 }}>{groupRows("email")}</div>
             </Card>
             <div><Button variant="primary" loading={saving} onClick={saveNotifications}>Save preferences</Button></div>

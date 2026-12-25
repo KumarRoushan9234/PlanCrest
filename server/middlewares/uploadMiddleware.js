@@ -1,96 +1,32 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import multer from "multer";
 
-const storage = multer.memoryStorage();
+// Uploads wait on disk, not in memory, so a small server can take large files
+const incoming = path.join(os.tmpdir(), "plancrest-uploads");
+const storage = multer.diskStorage({
+  destination: (req, file, done) => fs.mkdir(incoming, { recursive: true }, (error) => done(error, incoming)),
+});
 
-const IMAGE_MIME_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "image/heic",
-  "image/heif",
-  "image/svg+xml",
-];
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
-const DOCUMENT_MIME_TYPES = [
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-powerpoint",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "text/plain",
-  "text/csv",
-  "application/zip",
-  "application/x-zip-compressed",
-];
-
-const CHAT_ATTACHMENT_TYPES = [
-  ...IMAGE_MIME_TYPES,
-  ...DOCUMENT_MIME_TYPES,
-  "application/json",
-  "video/mp4",
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/wav",
-];
-
-const createUploader = ({ allowedMimeTypes, maxSizeMB }) =>
+const uploader = (maxSizeMB, types) =>
   multer({
     storage,
-    limits: {
-      fileSize: maxSizeMB * 1024 * 1024,
-    },
-    fileFilter: (req, file, cb) => {
-      if (!allowedMimeTypes || allowedMimeTypes.length === 0) {
-        return cb(null, true);
-      }
-      if (allowedMimeTypes.includes(file.mimetype)) {
-        return cb(null, true);
-      }
-      cb(
-        new multer.MulterError(
-          "LIMIT_UNEXPECTED_FILE",
-          `Invalid file type: ${file.mimetype}`
-        )
-      );
+    limits: { fileSize: maxSizeMB * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, done) => {
+      if (!types || types.includes(file.mimetype)) return done(null, true);
+      return done(Object.assign(new Error("Choose a JPG, PNG, GIF or WebP image"), { status: 400 }));
     },
   });
 
-export const photoUpload = createUploader({
-  allowedMimeTypes: IMAGE_MIME_TYPES,
-  maxSizeMB: 5,
-});
-
-export const documentUpload = createUploader({
-  allowedMimeTypes: [...IMAGE_MIME_TYPES, ...DOCUMENT_MIME_TYPES],
-  maxSizeMB: 25,
-});
-
-export const chatAttachmentUpload = createUploader({
-  allowedMimeTypes: CHAT_ATTACHMENT_TYPES,
-  maxSizeMB: 50,
-});
+export const photoUpload = uploader(5, PHOTO_TYPES);
+export const documentUpload = uploader(25);
+export const chatAttachmentUpload = uploader(50);
 
 export const handleUploadError = (err, req, res, next) => {
-  if (!err) return next();
-
-  if (err instanceof multer.MulterError) {
-    const message =
-      err.code === "LIMIT_FILE_SIZE"
-        ? "File is too large"
-        : "Invalid file upload";
-    return res.status(400).json({
-      success: false,
-      message,
-      error: err.message,
-    });
-  }
-
-  return res.status(400).json({
-    success: false,
-    message: err.message || "Upload failed",
-  });
+  if (err?.name === "UnauthorizedError") return next(err);
+  const message = err.code === "LIMIT_FILE_SIZE" ? "File is too large" : err.status === 400 ? err.message : "Upload failed";
+  return res.status(400).json({ success: false, message, error: message });
 };
-

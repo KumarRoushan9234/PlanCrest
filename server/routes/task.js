@@ -1,4 +1,5 @@
 import express from "express";
+import { importTasks } from "../controllers/taskImport.js";
 const router = express.Router();
 
 import {
@@ -46,6 +47,7 @@ import {
 } from "../middlewares/resourceAccess.js";
 
 // Task CRUD
+router.post("/projects/:projectId/tasks/import", requireSignin, requireProjectAccess, canCreateTask, importTasks, handleAuthError);
 router.post(
   "/projects/:projectId/tasks",
   requireSignin,
@@ -117,6 +119,8 @@ router.post(
   "/tasks/:taskId/assignments",
   requireSignin,
   requireTaskAccess,
+  loadTask,
+  canEditTask,
   assignTask,
   handleAuthError
 );
@@ -131,6 +135,7 @@ router.delete(
   "/assignments/:assignmentId",
   requireSignin,
   requireAssignmentAccess,
+  canEditTask,
   unassignTask,
   handleAuthError
 );
@@ -140,6 +145,8 @@ router.post(
   "/tasks/:taskId/subtasks",
   requireSignin,
   requireTaskAccess,
+  loadTask,
+  canEditTask,
   createSubtask,
   handleAuthError
 );
@@ -147,6 +154,7 @@ router.put(
   "/subtasks/:subtaskId",
   requireSignin,
   requireSubtaskAccess,
+  canEditTask,
   updateSubtask,
   handleAuthError
 );
@@ -154,6 +162,7 @@ router.delete(
   "/subtasks/:subtaskId",
   requireSignin,
   requireSubtaskAccess,
+  canEditTask,
   deleteSubtask,
   handleAuthError
 );
@@ -163,6 +172,7 @@ router.post(
   "/projects/:projectId/labels",
   requireSignin,
   requireProjectAccess,
+  canEditTask,
   createLabel,
   handleAuthError
 );
@@ -177,6 +187,7 @@ router.put(
   "/labels/:labelId",
   requireSignin,
   requireLabelAccess,
+  canEditTask,
   updateLabel,
   handleAuthError
 );
@@ -184,6 +195,7 @@ router.delete(
   "/labels/:labelId",
   requireSignin,
   requireLabelAccess,
+  canEditTask,
   deleteLabel,
   handleAuthError
 );
@@ -223,18 +235,11 @@ router.post(
   "/tasks/:taskId/attachments",
   requireSignin,
   requireTaskAccess,
+  loadTask,
+  canEditTask,
   createTaskAttachment,
   handleAuthError
 );
-
-// File upload endpoint (for future implementation with multer)
-// router.post(
-//   "/tasks/:taskId/attachments/upload",
-//   requireSignin,
-//   upload.single('file'),
-//   uploadTaskAttachment,
-//   handleAuthError
-// );
 
 router.get(
   "/tasks/:taskId/attachments",

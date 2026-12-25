@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { MailCheck } from "lucide-react";
-import { useAuth } from "../contexts/AuthContext";
+import toast from "react-hot-toast";
+import { errorText, useAuth } from "../contexts/AuthContext";
 import AuthShell from "../components/brand/AuthShell";
 import { CodeInput } from "../components/brand/AuthFields";
 
@@ -34,7 +34,7 @@ export default function VerifyEmailPage() {
       await verifyEmail(email, value);
       navigate("/login", { state: { message: "Email verified. You can now sign in." } });
     } catch (e) {
-      setError(e?.response?.data?.error || "That code didn't work. Check it and try again.");
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -52,8 +52,9 @@ export default function VerifyEmailPage() {
       await resendVerification(email);
       setCooldown(RESEND_SECONDS);
       setCode("");
-    } catch {
-      /* the context already shows a toast */
+      toast.success("Sent a new code");
+    } catch (e) {
+      toast.error(errorText(e));
     }
   };
 
@@ -65,15 +66,12 @@ export default function VerifyEmailPage() {
       back={{ to: "/register", label: "Use a different email" }}
     >
       <p className="br-sub">{email}</p>
-      <span className="br-success">
-        <MailCheck size={26} />
-      </span>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           verify();
         }}
-        style={{ display: "grid", gap: 16 }}
+        className="br-form"
       >
         <CodeInput value={code} onChange={onChange} error={error} />
         <button type="submit" className="br-btn primary block" disabled={busy || code.length < 6}>
@@ -81,9 +79,8 @@ export default function VerifyEmailPage() {
         </button>
       </form>
       <p className="br-foot">
-        Didn't get it? Check your spam folder or{" "}
-        <button type="button" onClick={resend} disabled={cooldown > 0} style={{ background: "none", border: 0, padding: 0, color: cooldown > 0 ? "#6d6e80" : "var(--brand-lav)", fontWeight: 600, cursor: cooldown > 0 ? "default" : "pointer", font: "inherit" }}>
-          {cooldown > 0 ? `resend in ${cooldown}s` : "resend the code"}
+        <button type="button" onClick={resend} disabled={cooldown > 0} className="br-link">
+          {cooldown > 0 ? `Resend the code in ${cooldown}s` : "Resend the code"}
         </button>
       </p>
     </AuthShell>
