@@ -1,157 +1,68 @@
+import mongoose from "mongoose";
 import ChatChannel from "../models/chatChannel.js";
-import ChatMessage from "../models/chatMessage.js";
+import ProjectMember from "../models/projectMember.js";
+import WorkspaceMember from "../models/workspaceMember.js";
+import { getAccessibleProjectIds, getWorkspaceAccess } from "./workspaceAccess.js";
+
+const same = (a, b) => String(a?._id ?? a) === String(b);
+
+export const channelPeople = (channel) => [...new Set([...(channel.members || []), ...(channel.participants || [])].map((id) => String(id?._id ?? id)))];
 
 /**
- * Chat Helper Functions
- * Utility functions for chat operations
+ * The channels someone may open: those they are in, and the workspace's open
+ * ones. A project's channel follows its project, and clients only see channels
+ * they were added to.
  */
-
-/**
- * Validate if user has access to channel
- * @param {string} userId - User ID
- * @param {Object} channel - Channel object
- * @returns {boolean} - True if user has access
- */
-export const validateChannelAccess = async (userId, channel) => {
-  if (!channel) return false;
-
-  // Public channels are accessible to all workspace members
-  if (channel.type === "public") return true;
-
-  // Check if user is a member (handle undefined members array)
-  const isMember = channel.members?.some(
-    (member) => member?.toString() === userId.toString()
-  ) || false;
-
-  // Check if user is a participant (for DMs)
-  const isParticipant = channel.participants?.some(
-    (participant) => participant?.toString() === userId.toString()
-  ) || false;
-
-  // Check if user created the channel
-  const isCreator = channel.createdBy?.toString() === userId.toString();
-
-  return isMember || isParticipant || isCreator;
+export const visibleChannels = async (workspaceId, userId, access) => {
+  const mine = [{ members: userId }, { participants: userId }, { createdBy: userId }];
+  if (access.role !== "client") mine.push({ type: "public", project: { $in: [null, ...(await getAccessibleProjectIds(workspaceId, userId, access))] } });
+  return { workspace: workspaceId, isArchived: { $ne: true }, $or: mine };
 };
 
-/**
- * Update channel's last message metadata
- * @param {string} channelId - Channel ID
- * @param {string} messageId - Message ID
- * @param {string} userId - User ID who sent the message
- */
-export const updateChannelLastMessage = async (channelId, messageId, userId) => {
+export const canOpenChannel = async (channel, userId) => {
+  if (!channel || channel.isArchived) return false;
   try {
-    await ChatChannel.findByIdAndUpdate(channelId, {
-      lastMessageAt: new Date(),
-      lastMessageBy: userId,
-    });
-  } catch (error) {
-    console.error("Error updating channel last message:", error);
+    const access = await getWorkspaceAccess(channel.workspace, userId);
+    if (same(channel.createdBy, userId) || channelPeople(channel).includes(String(userId))) return true;
+    if (channel.type !== "public") return false;
+    return Boolean(await ChatChannel.exists({ _id: channel._id, ...(await visibleChannels(channel.workspace, userId, access)) }));
+  } catch {
+    return false; // not in the workspace
   }
 };
 
-/**
- * Increment unread counts for all channel members except sender
- * @param {string} channelId - Channel ID
- * @param {string} senderId - Sender's user ID
- */
-export const incrementUnreadCounts = async (channelId, senderId) => {
-  try {
-    const channel = await ChatChannel.findById(channelId);
-    if (!channel) return;
+/** Of these user ids, the ones who are active in the workspace. */
+export const workspacePeople = async (workspaceId, ids) => {
+  const query = { workspace: workspaceId, status: "active" };
+  if (ids) query.user = { $in: ids };
+  return (await WorkspaceMember.find(query).distinct("user")).map(String);
+};
 
-    // Get all unique members and participants
-    const allUsers = new Set();
-    
-    // Add members
-    channel.members.forEach((member) => {
-      if (member.toString() !== senderId.toString()) {
-        allUsers.add(member.toString());
-      }
-    });
-
-    // Add participants (for DMs)
-    if (channel.participants) {
-      channel.participants.forEach((participant) => {
-        if (participant.toString() !== senderId.toString()) {
-          allUsers.add(participant.toString());
-        }
-      });
-    }
-
-    // Update unread counts
-    allUsers.forEach((userId) => {
-      const unreadData = channel.unreadCounts.find(
-        (u) => u.user.toString() === userId
-      );
-
-      if (unreadData) {
-        unreadData.count += 1;
-      } else {
-        channel.unreadCounts.push({
-          user: userId,
-          count: 1,
-          lastReadAt: null,
-        });
-      }
-    });
-
-    await channel.save();
-  } catch (error) {
-    console.error("Error incrementing unread counts:", error);
+/** Counts live on the channel and change one at a time, so two messages at once both count. */
+export const addUnread = async (channel, senderId) => {
+  const people = channelPeople(channel).filter((id) => id !== String(senderId));
+  if (!people.length) return;
+  // Everyone needs a counter before it can go up, or a message sent meanwhile is lost
+  const counted = new Set((channel.unreadCounts || []).map((u) => String(u.user)));
+  for (const user of people.filter((id) => !counted.has(id))) {
+    await ChatChannel.updateOne({ _id: channel._id, "unreadCounts.user": { $ne: user } }, { $push: { unreadCounts: { user, count: 0 } } });
   }
+  await ChatChannel.updateOne({ _id: channel._id }, { $inc: { "unreadCounts.$[person].count": 1 } }, { arrayFilters: [{ "person.user": { $in: people.map((id) => mongoose.Types.ObjectId.createFromHexString(id)) } }] });
 };
 
-/**
- * Format channel response with unread count for user
- * @param {Object} channel - Channel object
- * @param {string} userId - User ID
- * @returns {Object} - Formatted channel with unread count
- */
-export const formatChannelResponse = (channel, userId) => {
-  const channelObj = channel.toObject ? channel.toObject() : channel;
-  
-  const unreadData = channelObj.unreadCounts?.find(
-    (u) => u.user.toString() === userId.toString()
-  );
-
-  return {
-    ...channelObj,
-    unreadCount: unreadData?.count || 0,
-    lastReadAt: unreadData?.lastReadAt || null,
-  };
+export const markRead = async (channelId, userId) => {
+  const lastReadAt = new Date();
+  const { matchedCount } = await ChatChannel.updateOne({ _id: channelId, "unreadCounts.user": userId }, { $set: { "unreadCounts.$.count": 0, "unreadCounts.$.lastReadAt": lastReadAt } });
+  if (!matchedCount) await ChatChannel.updateOne({ _id: channelId, "unreadCounts.user": { $ne: userId } }, { $push: { unreadCounts: { user: userId, count: 0, lastReadAt } } });
 };
 
-/**
- * Mark channel as read for user
- * @param {string} channelId - Channel ID
- * @param {string} userId - User ID
- */
-export const markChannelAsRead = async (channelId, userId) => {
-  try {
-    const channel = await ChatChannel.findById(channelId);
-    if (!channel) return;
-
-    const unreadData = channel.unreadCounts.find(
-      (u) => u.user.toString() === userId.toString()
-    );
-
-    if (unreadData) {
-      unreadData.count = 0;
-      unreadData.lastReadAt = new Date();
-    } else {
-      channel.unreadCounts.push({
-        user: userId,
-        count: 0,
-        lastReadAt: new Date(),
-      });
-    }
-
-    await channel.save();
-  } catch (error) {
-    console.error("Error marking channel as read:", error);
-    throw error;
-  }
+/** Who can read a task's discussion: the project's people, and the workspace's owner and admins. */
+export const threadReaders = async (project) => {
+  const [people, managers, everyone] = await Promise.all([
+    ProjectMember.find({ project: project._id, status: "active" }).distinct("user"),
+    WorkspaceMember.find({ workspace: project.workspace._id, status: "active", role: { $in: ["owner", "admin"] } }).distinct("user"),
+    workspacePeople(project.workspace._id),
+  ]);
+  const active = new Set([...everyone, String(project.workspace.owner)]);
+  return [...new Set([...people, ...managers, project.workspace.owner].map(String))].filter((id) => active.has(id));
 };
-

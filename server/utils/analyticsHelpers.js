@@ -10,10 +10,6 @@ import WorkspaceMember from "../models/workspaceMember.js";
  */
 export const calculateTaskMetrics = async ({ workspaceId, projectId, startDate, endDate }) => {
   try {
-    console.log(`\n📊 Calculating task metrics`);
-    console.log(`🏢 Workspace: ${workspaceId || "N/A"}`);
-    console.log(`📂 Project: ${projectId || "N/A"}`);
-    
     const query = {
       isArchived: false,
     };
@@ -30,9 +26,7 @@ export const calculateTaskMetrics = async ({ workspaceId, projectId, startDate, 
     }
     
     const tasks = await Task.find(query);
-    
-    console.log(`📊 Found ${tasks.length} tasks`);
-    
+
     // Calculate metrics
     const metrics = {
       total: tasks.length,
@@ -82,10 +76,7 @@ export const calculateTaskMetrics = async ({ workspaceId, projectId, startDate, 
     // Calculate rates
     metrics.completionRate = tasks.length > 0 ? (metrics.completed / tasks.length) * 100 : 0;
     metrics.averageCompletionTime = completedCount > 0 ? totalCompletionTime / completedCount : 0;
-    
-    console.log(`✅ Task metrics calculated`);
-    console.log(`   Total: ${metrics.total}, Completed: ${metrics.completed}, Overdue: ${metrics.overdue}`);
-    
+
     return metrics;
   } catch (error) {
     console.error("❌ Error calculating task metrics:", error.message);
@@ -98,15 +89,11 @@ export const calculateTaskMetrics = async ({ workspaceId, projectId, startDate, 
  */
 export const calculateTeamPerformance = async ({ workspaceId, startDate, endDate }) => {
   try {
-    console.log(`\n👥 Calculating team performance for workspace: ${workspaceId}`);
-    
     const members = await WorkspaceMember.find({
       workspace: workspaceId,
       status: "active",
     }).populate("user", "name email");
-    
-    console.log(`📊 Found ${members.length} active team members`);
-    
+
     const performance = await Promise.all(
       members.map(async (member) => {
         const userId = member.user._id;
@@ -168,7 +155,6 @@ export const calculateTeamPerformance = async ({ workspaceId, startDate, endDate
       })
     );
     
-    console.log(`✅ Team performance calculated for ${performance.length} members`);
     return performance;
   } catch (error) {
     console.error("❌ Error calculating team performance:", error.message);
@@ -181,16 +167,12 @@ export const calculateTeamPerformance = async ({ workspaceId, startDate, endDate
  */
 export const generateBurnupData = async ({ projectId, startDate, endDate }) => {
   try {
-    console.log(`\n📈 Generating burnup chart data for project: ${projectId}`);
-    
     const tasks = await Task.find({
       project: projectId,
       createdAt: { $gte: new Date(startDate), $lte: new Date(endDate) },
       isArchived: false,
     }).sort({ createdAt: 1 });
-    
-    console.log(`📊 Found ${tasks.length} tasks in date range`);
-    
+
     const dataPoints = [];
     const start = new Date(startDate);
     const end = new Date(endDate);
@@ -216,7 +198,6 @@ export const generateBurnupData = async ({ projectId, startDate, endDate }) => {
       });
     }
     
-    console.log(`✅ Generated ${dataPoints.length} data points for burnup chart`);
     return dataPoints;
   } catch (error) {
     console.error("❌ Error generating burnup data:", error.message);
@@ -229,18 +210,13 @@ export const generateBurnupData = async ({ projectId, startDate, endDate }) => {
  */
 export const generateVelocityData = async ({ projectId, startDate, endDate, period = "week" }) => {
   try {
-    console.log(`\n🚀 Generating velocity data for project: ${projectId}`);
-    console.log(`📅 Period: ${period}`);
-    
     const tasks = await Task.find({
       project: projectId,
       completedAt: { $gte: new Date(startDate), $lte: new Date(endDate) },
       status: { $in: ["done", "completed"] },
       isArchived: false,
     }).sort({ completedAt: 1 });
-    
-    console.log(`📊 Found ${tasks.length} completed tasks`);
-    
+
     const velocityData = {};
     
     tasks.forEach((task) => {
@@ -281,7 +257,6 @@ export const generateVelocityData = async ({ projectId, startDate, endDate, peri
       a.period.localeCompare(b.period)
     );
     
-    console.log(`✅ Generated ${dataPoints.length} velocity data points`);
     return dataPoints;
   } catch (error) {
     console.error("❌ Error generating velocity data:", error.message);
@@ -294,8 +269,6 @@ export const generateVelocityData = async ({ projectId, startDate, endDate, peri
  */
 export const calculateTimeTracking = async ({ workspaceId, projectId, userId, startDate, endDate }) => {
   try {
-    console.log(`\n⏱️ Calculating time tracking metrics`);
-    
     const query = {};
     
     if (userId) {
@@ -312,9 +285,7 @@ export const calculateTimeTracking = async ({ workspaceId, projectId, userId, st
     }
     
     const timeEntries = await TimeEntry.find(query).populate("user task");
-    
-    console.log(`📊 Found ${timeEntries.length} time entries`);
-    
+
     const metrics = {
       totalEntries: timeEntries.length,
       totalMinutes: 0,
@@ -372,10 +343,7 @@ export const calculateTimeTracking = async ({ workspaceId, projectId, userId, st
       }
       metrics.byDate[date] += hours;
     });
-    
-    console.log(`✅ Time tracking metrics calculated`);
-    console.log(`   Total hours: ${metrics.totalHours.toFixed(2)}, Entries: ${metrics.totalEntries}`);
-    
+
     return metrics;
   } catch (error) {
     console.error("❌ Error calculating time tracking:", error.message);
@@ -388,16 +356,12 @@ export const calculateTimeTracking = async ({ workspaceId, projectId, userId, st
  */
 export const calculateCalendarMetrics = async ({ workspaceId, startDate, endDate }) => {
   try {
-    console.log(`\n📅 Calculating calendar metrics for workspace: ${workspaceId}`);
-    
     const events = await CalendarEvent.find({
       workspace: workspaceId,
       startDate: { $gte: new Date(startDate), $lte: new Date(endDate) },
       isArchived: false,
     });
-    
-    console.log(`📊 Found ${events.length} calendar events`);
-    
+
     const metrics = {
       totalEvents: events.length,
       byCategory: {},
@@ -436,10 +400,7 @@ export const calculateCalendarMetrics = async ({ workspaceId, startDate, endDate
     });
     
     metrics.averageAttendees = events.length > 0 ? totalAttendees / events.length : 0;
-    
-    console.log(`✅ Calendar metrics calculated`);
-    console.log(`   Total events: ${metrics.totalEvents}, Meeting hours: ${metrics.totalMeetingHours.toFixed(2)}`);
-    
+
     return metrics;
   } catch (error) {
     console.error("❌ Error calculating calendar metrics:", error.message);
@@ -452,8 +413,6 @@ export const calculateCalendarMetrics = async ({ workspaceId, startDate, endDate
  */
 export const calculateEventMetrics = async (eventId) => {
   try {
-    console.log(`\n📊 Calculating metrics for event: ${eventId}`);
-    
     const event = await CalendarEvent.findById(eventId).populate("attendees.user");
     
     if (!event) {
@@ -480,7 +439,6 @@ export const calculateEventMetrics = async (eventId) => {
     metrics.responseRate = metrics.totalAttendees > 0 ? (responded / metrics.totalAttendees) * 100 : 0;
     metrics.duration = (event.endDate - event.startDate) / (1000 * 60); // minutes
     
-    console.log(`✅ Event metrics calculated`);
     return metrics;
   } catch (error) {
     console.error("❌ Error calculating event metrics:", error.message);
@@ -493,10 +451,6 @@ export const calculateEventMetrics = async (eventId) => {
  */
 export const generateReportData = async ({ workspaceId, startDate, endDate }) => {
   try {
-    console.log(`\n📑 Generating comprehensive report data`);
-    console.log(`🏢 Workspace: ${workspaceId}`);
-    console.log(`📅 Range: ${startDate} to ${endDate}`);
-    
     const [taskMetrics, teamPerformance, timeTracking, calendarMetrics] = await Promise.all([
       calculateTaskMetrics({ workspaceId, startDate, endDate }),
       calculateTeamPerformance({ workspaceId, startDate, endDate }),
@@ -524,15 +478,12 @@ export const generateReportData = async ({ workspaceId, startDate, endDate }) =>
       },
     };
     
-    console.log(`✅ Comprehensive report generated successfully`);
     return report;
   } catch (error) {
     console.error("❌ Error generating report data:", error.message);
     throw error;
   }
 };
-
-console.log("✅ Analytics helpers initialized");
 
 export default {
   calculateTaskMetrics,

@@ -1,253 +1,105 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState, useEffect } from "react";
-import {
-  signInWithPopup,
-  signOut as firebaseSignOut,
-  onAuthStateChanged,
-} from "firebase/auth";
-import { auth, googleProvider, isFirebaseConfigured } from "../config/firebase";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import toast from "react-hot-toast";
-
-const AuthContext = createContext();
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return context;
-};
-
 import { API_BASE_URL } from "../config/api";
+import { getGoogleIdToken } from "../config/firebase";
+import { useInstance } from "./InstanceContext";
 
-export const AuthProvider = ({ children }) => {
+axios.defaults.withCredentials = true;
+
+const AuthContext = createContext(null);
+export const useAuth = () => useContext(AuthContext);
+
+const post = async (path, body) => (await axios.post(`${API_BASE_URL}${path}`, body)).data;
+const put = async (path, body) => (await axios.put(`${API_BASE_URL}${path}`, body)).data;
+
+/** Requests throw axios errors. `errorText(error)` turns one into a sentence for the page. */
+export const errorText = (error, fallback = "Something went wrong. Please try again.") => error?.response?.data?.error || (error?.response ? fallback : "Can't reach the server. Check your connection.");
+
+export function AuthProvider({ children }) {
+  const { config } = useInstance();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [unreachable, setUnreachable] = useState(false);
+  const google = config?.google;
 
-  // Configure axios defaults
-  axios.defaults.withCredentials = true;
-
-  useEffect(() => {
-    // Without Firebase configured, sessions come only from the backend
-    const unsubscribe = auth
-      ? onAuthStateChanged(auth, (firebaseUser) => {
-          if (firebaseUser) {
-            handleFirebaseAuth(firebaseUser);
-          } else {
-            checkAuthStatus();
-          }
-        })
-      : (checkAuthStatus(), () => {});
-
-    // Set a timeout to ensure loading doesn't stay true forever
-    const timeout = setTimeout(() => {
+  const checkAuthStatus = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await axios.get(`${API_BASE_URL}/current-user`, { timeout: 15000 });
+      setUser(data);
+      setUnreachable(false);
+    } catch (error) {
+      // Only a 401 means signed out. A slow or failing API must not send people to the login page.
+      setUnreachable(error.response?.status !== 401);
+    } finally {
       setLoading(false);
-    }, 5000); // 5 second timeout
-
-    return () => {
-      unsubscribe();
-      clearTimeout(timeout);
-    };
+    }
   }, []);
 
-  const checkAuthStatus = async () => {
-    try {
-      const response = await axios.get(`${API_BASE_URL}/current-user`);
-      if (response.data) {
-        setUser(response.data);
-        setIsAuthenticated(true);
-      }
-    } catch {
-      setUser(null);
-      setIsAuthenticated(false);
-      localStorage.removeItem("token");
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    checkAuthStatus();
+  }, [checkAuthStatus]);
 
-  const handleFirebaseAuth = async (firebaseUser) => {
-    try {
-      // The server verifies this token; it never trusts profile fields from the client
-      const idToken = await firebaseUser.getIdToken();
-      const response = await axios.post(`${API_BASE_URL}/firebase-auth`, { idToken });
-
-      setUser(response.data);
-      setIsAuthenticated(true);
-
-      // Store token in localStorage for SSE and other uses
-      if (response.data.token) {
-        localStorage.setItem("token", response.data.token);
-      }
-
-      // Don't show success toast on page refresh - only show on actual login
-    } catch (error) {
-      console.error("Firebase auth error:", error);
-      toast.error("Authentication failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const register = async (userData) => {
-    const response = await axios.post(`${API_BASE_URL}/register`, userData);
-    toast.success(
-      "Registration successful! Please check your email for verification."
-    );
-    return response.data;
-  };
-
-  const login = async (email, password) => {
-    const response = await axios.post(`${API_BASE_URL}/login`, {
-      email,
-      password,
+  // The session can end while the app is open: signed out elsewhere, or deactivated by an admin
+  useEffect(() => {
+    const id = axios.interceptors.response.use(undefined, (error) => {
+      if (error.response?.status === 401) setUser(null);
+      return Promise.reject(error);
     });
-    setUser(response.data);
-    setIsAuthenticated(true);
+    return () => axios.interceptors.response.eject(id);
+  }, []);
 
-    // Store token in localStorage for SSE and other uses
-    if (response.data.token) {
-      localStorage.setItem("token", response.data.token);
-    }
+  const actions = useMemo(() => {
+    const signIn = async (request) => {
+      const data = await request;
+      setUser(data);
+      setUnreachable(false);
+      return data;
+    };
+    return {
+      setUserData: setUser,
+      login: (email, password) => signIn(post("/login", { email, password })),
+      loginToDemo: (person) => signIn(post("/demo/sign-in", { person })),
+      completeSetup: (form) => signIn(post("/setup", form)),
+      acceptWelcome: (token, password) => signIn(post(`/welcome/${token}`, { password })),
+      /** Signs them straight in when there is nothing left to verify. */
+      register: async (form) => {
+        const data = await post("/register", form);
+        if (data.signedIn) setUser(data);
+        return data;
+      },
+      loginWithGoogle: async (invite) => {
+        // The server verifies this token; it never trusts profile fields from the browser
+        try {
+          await signIn(post("/firebase-auth", { idToken: await getGoogleIdToken(google), invite }));
+        } catch (error) {
+          if (["auth/popup-closed-by-user", "auth/cancelled-popup-request"].includes(error?.code)) return;
+          toast.error(error?.code === "auth/popup-blocked" ? "Your browser blocked Google's window. Allow popups and try again." : errorText(error, "Google sign-in failed"));
+        }
+      },
+      verifyEmail: (email, code) => post("/verify-email", { email, code }),
+      resendVerification: (email) => post("/resend-verification", { email }),
+      forgotPassword: (email) => post("/forgot-password", { email }),
+      resetPassword: (email, code, newPassword) => post("/reset-password", { email, code, newPassword }),
+      updateProfile: async (profile) => {
+        const data = await put("/update-profile", profile);
+        setUser(data.user);
+        return data;
+      },
+      changePassword: (form) => put("/change-password", form),
+      logout: async () => {
+        // Signed out here even if the server can't be told
+        await post("/logout").catch(() => {});
+        setUser(null);
+      },
+    };
+  }, [google]);
 
-    toast.success("Successfully logged in!");
-    return response.data;
-  };
-
-  const loginWithGoogle = async () => {
-    try {
-      if (!isFirebaseConfigured) {
-        toast.error("Google sign-in is not configured");
-        return;
-      }
-      await signInWithPopup(auth, googleProvider);
-      // Firebase auth state change will handle the rest
-      toast.success("Successfully signed in with Google!");
-    } catch (error) {
-      console.error("Google login error:", error);
-      toast.error("Google login failed");
-    }
-  };
-
-  const verifyEmail = async (email, code) => {
-    const response = await axios.post(`${API_BASE_URL}/verify-email`, {
-      email,
-      code,
-    });
-    toast.success("Email verified successfully!");
-    return response.data;
-  };
-
-  const resendVerification = async (email) => {
-    try {
-      const response = await axios.post(`${API_BASE_URL}/resend-verification`, { email });
-      toast.success(response.data?.message || "A new code is on its way.");
-      return response.data;
-    } catch (error) {
-      toast.error(error.response?.data?.error || "Couldn't resend the code");
-      throw error;
-    }
-  };
-
-  const forgotPassword = async (email) => {
-    const response = await axios.post(`${API_BASE_URL}/forgot-password`, {
-      email,
-    });
-    toast.success("Password reset code sent to your email!");
-    return response.data;
-  };
-
-  const resetPassword = async (email, code, newPassword) => {
-    const response = await axios.post(`${API_BASE_URL}/reset-password`, {
-      email,
-      code,
-      newPassword,
-    });
-    toast.success("Password reset successfully!");
-    return response.data;
-  };
-
-  const updateProfile = async (profileData) => {
-    try {
-      const response = await axios.put(
-        `${API_BASE_URL}/update-profile`,
-        profileData
-      );
-      setUser(response.data.user);
-      toast.success("Profile updated successfully!");
-      return response.data;
-    } catch (error) {
-      const errorMessage =
-        error.response?.data?.error ||
-        error.response?.data ||
-        "Profile update failed";
-      toast.error(errorMessage);
-      throw error;
-    }
-  };
-
-  const changePassword = async (passwordData) => {
-    try {
-      const response = await axios.put(
-        `${API_BASE_URL}/change-password`,
-        passwordData
-      );
-      toast.success("Password changed successfully!");
-      return response.data;
-    } catch (error) {
-      console.error("Password change error details:", error.response?.data);
-      const errorMessage =
-        error.response?.data?.error ||
-        error.response?.data ||
-        "Password change failed";
-      toast.error(errorMessage);
-      throw error;
-    }
-  };
-
-  const logout = async () => {
-    // Clear token from localStorage
-    localStorage.removeItem("token");
-    try {
-      await axios.post(`${API_BASE_URL}/logout`);
-      if (auth) await firebaseSignOut(auth);
-      setUser(null);
-      setIsAuthenticated(false);
-      toast.success("Successfully logged out!");
-    } catch (error) {
-      console.error("Logout error:", error);
-      // Still clear local state even if backend logout fails
-      setUser(null);
-      setIsAuthenticated(false);
-    }
-  };
-
-  const setUserData = (updatedUser) => {
-    if (updatedUser) {
-      setUser(updatedUser);
-      setIsAuthenticated(true);
-    }
-  };
-
-  const value = {
-    user,
-    loading,
-    isAuthenticated,
-    setUserData,
-    register,
-    login,
-    loginWithGoogle,
-    isGoogleSignInEnabled: isFirebaseConfigured,
-    verifyEmail,
-    resendVerification,
-    forgotPassword,
-    resetPassword,
-    updateProfile,
-    changePassword,
-    logout,
-  };
-
+  const value = useMemo(
+    () => ({ user, loading, unreachable, isAuthenticated: Boolean(user), isGoogleSignInEnabled: Boolean(google), checkAuthStatus, ...actions }),
+    [user, loading, unreachable, google, checkAuthStatus, actions]
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-};
+}

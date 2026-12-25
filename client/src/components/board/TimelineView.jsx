@@ -41,7 +41,7 @@ export default function TimelineView({ tasks, onOpen }) {
   return (
     <div style={{ border: "1px solid var(--line)", borderRadius: 8, background: "var(--panel)", overflowX: "auto" }}>
       <div style={{ minWidth: 720, position: "relative" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", borderBottom: "1px solid var(--line)", fontSize: 11, color: "var(--dim)" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", borderBottom: "1px solid var(--line)", fontSize: 12, color: "var(--dim)" }}>
           <div style={{ padding: "8px 12px" }}>Task</div>
           <div style={{ position: "relative", height: 30 }}>
             {ticks.map((t) => (
@@ -59,7 +59,7 @@ export default function TimelineView({ tasks, onOpen }) {
               </button>
               <div style={{ position: "relative", height: 34 }}>
                 {ticks.map((t) => <span key={t} style={{ position: "absolute", left: `${pct(t)}%`, top: 0, bottom: 0, borderLeft: "1px solid var(--line)", opacity: 0.5 }} />)}
-                <span style={{ position: "absolute", left: `${todayPct}%`, top: 0, bottom: 0, borderLeft: "1px dashed var(--red, #e5675f)" }} />
+                <span style={{ position: "absolute", left: `${todayPct}%`, top: 0, bottom: 0, borderLeft: "1px dashed var(--red)" }} />
                 <button
                   onClick={() => onOpen(task)}
                   title={`${task.title} · ${STATUS_META[task.status]?.label || task.status} · ${PRIORITY_META[task.priority]?.label || ""}`}
@@ -72,7 +72,7 @@ export default function TimelineView({ tasks, onOpen }) {
                     borderRadius: 4,
                     border: 0,
                     cursor: "pointer",
-                    background: done ? "var(--green, #3fb97f)" : overdue ? "var(--red, #e5675f)" : "var(--blue, #4d8dff)",
+                    background: done ? "var(--green)" : overdue ? "var(--red)" : "var(--blue)",
                     opacity: done ? 0.65 : 1,
                   }}
                   aria-label={`${task.title}, ${formatDate(start, { month: "short", day: "numeric" })} to ${formatDate(end - DAY, { month: "short", day: "numeric" })}`}

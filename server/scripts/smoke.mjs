@@ -221,7 +221,7 @@ await t("misc", async () => {
   check("integrations catalog", integ.s === 200, integ.s);
   console.log("   integration ids:", ids.join(", "));
   const gh = await call("POST", `/integrations/github/connect`, { workspaceId: W });
-  check("github connect without credentials gives clear error", gh.s >= 400 && gh.s < 500 || gh.s === 200, gh.s + JSON.stringify(gh.b).slice(0, 140));
+  check("github connect without credentials gives clear error", gh.s === 200 || (gh.s === 503 && /Missing: GITHUB_CLIENT_ID/.test(gh.b?.error)), gh.s + JSON.stringify(gh.b).slice(0, 140));
   const jira = await call("POST", `/integrations/jira/credentials`, { workspaceId: W, credentials: { baseUrl: "http://169.254.169.254", email: "a@b.c", apiToken: "x" } });
   check("jira rejects private/metadata URL (SSRF)", jira.s >= 400, jira.s + JSON.stringify(jira.b).slice(0, 140));
   const sl = await call("POST", `/integrations/slack/credentials`, { workspaceId: W, credentials: { webhookUrl: "http://localhost:9/x" } });

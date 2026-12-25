@@ -6,7 +6,9 @@ import EventModal from "../components/calendar/EventModal";
 import { colorFor, dayKey, monthGrid, sameDay, startOfDay, timeLabel } from "../components/calendar/calendarUtils";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { calendarService, taskService } from "../services";
-import { maskId } from "../utils/idMasker";
+import { useFeatures } from "../hooks/useFeatures";
+import { integrationsApi } from "../services/integrationsApi";
+import { taskPath } from "../utils/links";
 import { Badge, Button, Card, CardHead, EmptyState, PageHead, Seg, Skeleton } from "../components/ui";
 
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -22,6 +24,15 @@ const CalendarPage = () => {
   const [tasks, setTasks] = useState([]);
   const [modal, setModal] = useState({ open: false, event: null, date: null });
   const workspaceId = currentWorkspace?._id;
+  const has = useFeatures();
+  const [google, setGoogle] = useState(false); // is Google set up on this server?
+  useEffect(() => {
+    if (!workspaceId || !has("integrations")) return;
+    integrationsApi
+      .catalog(workspaceId)
+      .then(({ providers }) => setGoogle(providers.some((p) => p.id === "google_calendar" && p.configured !== false)))
+      .catch(() => setGoogle(false));
+  }, [workspaceId, has]);
 
   useEffect(() => localStorage.setItem("pc:calView", view), [view]);
   useEffect(() => localStorage.setItem("pc:calTasks", showTasks ? "1" : "0"), [showTasks]);
@@ -68,7 +79,7 @@ const CalendarPage = () => {
   const itemsOn = (d) => byDay.get(dayKey(d)) || [];
   const openEvent = (event) => setModal({ open: true, event, date: null });
   const openNew = (date) => setModal({ open: true, event: null, date: date || selected });
-  const openTask = (t) => navigate(`/project/${maskId(t.project?._id ?? t.project)}/task/${maskId(t._id)}`);
+  const openTask = (t) => navigate(taskPath(t));
   const move = (delta) => setCursor((c) => new Date(c.getFullYear(), c.getMonth() + delta, 1));
   const today = () => {
     const now = new Date();
@@ -97,7 +108,7 @@ const CalendarPage = () => {
     <Layout>
       <div className="pc-page">
         <PageHead title="Calendar">
-          <Button onClick={() => navigate("/integrations/google_calendar")} icon={RefreshCw}>Google sync</Button>
+          {google && <Button onClick={() => navigate("/integrations/google_calendar")} icon={RefreshCw}>Google sync</Button>}
           <Button variant="primary" icon={Plus} onClick={() => openNew()}>New event</Button>
         </PageHead>
 
@@ -132,7 +143,7 @@ const CalendarPage = () => {
               })}
             </div>
           ) : agendaDays.length === 0 ? (
-            <Card><EmptyState icon={CalendarDays} title="Nothing scheduled this month" action={<Button variant="primary" icon={Plus} onClick={() => openNew()}>New event</Button>}>Add an event, or import your Google calendar.</EmptyState></Card>
+            <Card><EmptyState icon={CalendarDays} title="Nothing scheduled this month" action={<Button variant="primary" icon={Plus} onClick={() => openNew()}>New event</Button>} /></Card>
           ) : (
             <Card>
               <div style={{ display: "grid", gap: 18 }}>

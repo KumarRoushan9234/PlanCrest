@@ -21,7 +21,7 @@ const matches = (files, pattern) => [...new Set(files.flatMap((file) => [...read
 // Variables read through a lookup table instead of process.env.NAME
 const SERVER_DYNAMIC = ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "GROQCLOUD_API_KEY", "GROQCLOUD_MODELS", "DEEPSEEK_API_KEY", "DEEPSEEK_MODELS", "OPENROUTER_MODELS"];
 // Only set by tooling or tests, not by people deploying the app
-const NOT_FOR_DEPLOYERS = ["NODE_ENV", "API_URL", "MONGOMS_SYSTEM_BINARY"];
+const NOT_FOR_DEPLOYERS = ["NODE_ENV", "API_URL", "MONGOMS_SYSTEM_BINARY", "NODE_TEST_CONTEXT", "PLANCREST_DEMO", "RAILWAY_PUBLIC_DOMAIN", "VERCEL_PROJECT_PRODUCTION_URL"];
 
 const serverVars = [
   ...matches(walk("server").filter((f) => f.endsWith(".js") || f.endsWith(".mjs")), /process\.env\.([A-Z][A-Z0-9_]+)/g),

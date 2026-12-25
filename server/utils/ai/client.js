@@ -12,11 +12,16 @@
  * OPENROUTER_MODEL (single model) is still accepted for older configs.
  */
 
+import { publicUrl } from "../../config/env.js";
+
 const PROVIDERS = {
   openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", keyEnv: "OPENROUTER_API_KEY", modelsEnv: ["OPENROUTER_MODELS", "OPENROUTER_MODEL"], urlEnv: "OPENROUTER_BASE_URL" },
   groqcloud: { label: "GroqCloud", baseUrl: "https://api.groq.com/openai/v1", keyEnv: "GROQCLOUD_API_KEY", modelsEnv: ["GROQCLOUD_MODELS"], urlEnv: "GROQCLOUD_BASE_URL" },
   deepseek: { label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", keyEnv: "DEEPSEEK_API_KEY", modelsEnv: ["DEEPSEEK_MODELS"], urlEnv: "DEEPSEEK_BASE_URL" },
 };
+
+// Any server that speaks the OpenAI format, such as Ollama, LM Studio, vLLM or llama.cpp. Local ones need no key.
+PROVIDERS.custom = { label: "AI server", keyEnv: "AI_API_KEY", modelsEnv: ["AI_MODELS"], urlEnv: "AI_BASE_URL", keyOptional: true };
 
 const list = (value) =>
   String(value || "")
@@ -37,8 +42,9 @@ export const getProviderChain = () => {
       if (!def) return null;
       const key = realKey(process.env[def.keyEnv]);
       const models = def.modelsEnv.map((e) => list(process.env[e])).find((m) => m.length) || [];
-      if (!key || !models.length) return null;
-      return { name: name.toLowerCase(), label: def.label, key, models, baseUrl: (process.env[def.urlEnv] || def.baseUrl).replace(/\/$/, "") };
+      const baseUrl = (process.env[def.urlEnv] || def.baseUrl || "").replace(/\/$/, "");
+      if ((!key && !def.keyOptional) || !models.length || !baseUrl) return null;
+      return { name: name.toLowerCase(), label: def.label, key, models, baseUrl };
     })
     .filter(Boolean);
 };
@@ -71,9 +77,9 @@ const callOnce = async (provider, model, { messages, tools, json, maxTokens }) =
     response = await fetch(`${provider.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${provider.key}`,
+        ...(provider.key ? { Authorization: `Bearer ${provider.key}` } : {}),
         "Content-Type": "application/json",
-        ...(provider.name === "openrouter" ? { "HTTP-Referer": process.env.CLIENT_URL || "http://localhost:5173", "X-Title": "PlanCrest" } : {}),
+        ...(provider.name === "openrouter" ? { "HTTP-Referer": publicUrl(), "X-Title": "PlanCrest" } : {}),
       },
       body: JSON.stringify({
         model,

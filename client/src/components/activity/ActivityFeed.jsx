@@ -70,12 +70,12 @@ export default function ActivityFeed({ items, showProject = false }) {
     <div style={{ display: "grid", gap: 18 }}>
       {groups.map((g) => (
         <section key={g.label}>
-          <div className="pc-dim" style={{ fontSize: 11.5, fontWeight: 500, margin: "0 0 6px 2px" }}>{g.label}</div>
+          <div className="pc-dim" style={{ fontSize: 12, fontWeight: 500, margin: "0 0 6px 2px" }}>{g.label}</div>
           <ul className="pc-list" style={{ display: "grid", gap: 2 }}>
             {g.items.map((a) => (
               <li key={a._id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "9px 4px" }}>
                 <Avatar user={a.actor} size="sm" />
-                <div style={{ minWidth: 0, flex: 1, fontSize: 13, lineHeight: 1.5 }}>
+                <div style={{ minWidth: 0, flex: 1, fontSize: 14, lineHeight: 1.5 }}>
                   <b style={{ fontWeight: 600 }}>{a.actor?.name ?? "Someone"}</b>{" "}
                   <span className="pc-muted">{VERBS[a.action] ?? a.action}</span>{" "}
                   <span className="pc-muted">{TYPE_LABEL[a.targetType] ?? String(a.targetType || "").toLowerCase()}</span>{" "}

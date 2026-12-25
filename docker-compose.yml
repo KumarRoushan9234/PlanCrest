@@ -1,33 +1,52 @@
+# docker compose up -d --build        then open the address printed in: docker compose logs app
+# DOMAIN=plan.example.com docker compose --profile https up -d --build      adds HTTPS
+name: plancrest
+
 services:
   mongo:
     image: mongo:7
     restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
     volumes:
       - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
 
-  api:
-    build: ./server
+  app:
+    build: .
     restart: unless-stopped
-    env_file: ./server/.env
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE: mongodb://mongo:27017/plancrest
-      CLIENT_URL: http://localhost:8080
-      API_PUBLIC_URL: http://localhost:8000
+      DATA_DIR: /data
+      PORT: 8000
     ports:
-      - "8000:8000"
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - app-data:/data
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
 
-  web:
-    build:
-      context: ./client
-      args:
-        VITE_API_URL: http://localhost:8000/api
+  caddy:
+    profiles: [https]
+    image: caddy:2-alpine
     restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to app:8000
     ports:
-      - "8080:80"
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
     depends_on:
-      - api
+      - app
 
 volumes:
   mongo-data:
+  app-data:
+  caddy-data:

@@ -10,7 +10,7 @@ Express API  ──►  MongoDB (Mongoose)
    │
    ├─► Cloudinary        file and avatar storage
    ├─► SMTP (Gmail etc.) verification, invites, reminders
-   ├─► OpenRouter / Groq / DeepSeek   AI Mode, tried in LLM_FALLBACK_ORDER
+   ├─► OpenRouter / Groq / DeepSeek   the assistant, tried in LLM_FALLBACK_ORDER
    └─► Google, GitHub, Slack, Teams, Jira, Trello   integrations
 ```
 
@@ -54,7 +54,7 @@ Each provider is declared once in `integrations/registry.js` with its auth type 
 - **Time tracking** keeps one running timer per user; the timesheet aggregates entries per day.
 - **Goals** combine numeric, task based and yes/no targets into a progress percentage.
 
-### AI Mode
+### Assistant
 
 `utils/ai/client.js` calls OpenAI compatible chat completions APIs (OpenRouter, GroqCloud, DeepSeek). Providers are tried in `LLM_FALLBACK_ORDER` and each provider's models left to right; a bad key skips that provider, and a missing model or outage moves on to the next model. The assistant runs a tool loop (`utils/ai/workspaceTools.js`) that can list projects, find tasks, read a task and create tasks, always scoped to what the signed in user can access. Usage is recorded per workspace in `AiUsage`, and requests are rate limited per user.
 

@@ -31,4 +31,6 @@ export default defineConfig([
       'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', argsIgnorePattern: '^_' }],
     },
   },
+  // Runs in Node, not in the browser
+  { files: ['vite.config.js'], languageOptions: { globals: globals.node } },
 ])

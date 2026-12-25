@@ -2,16 +2,17 @@ import express from "express";
 const router = express.Router();
 
 import {
+  getArchivedProjects,
+  restoreProject,
   createProject,
   getWorkspaceProjects,
   getProject,
   updateProject,
   deleteProject,
   getProjectMembers,
-  addProjectMember,
+  addProjectMembers,
   updateProjectMember,
   removeProjectMember,
-  addProjectMembers,
   getProjectBoards,
   createBoard,
   getBoardColumns,
@@ -30,6 +31,7 @@ import {
 import { requireSignin, handleAuthError } from "../middlewares/index.js";
 import {
   requireWorkspaceMember,
+  requireWorkspaceAdmin,
   requireProjectAccess,
   requireProjectAdmin,
   requireWorkspaceOwnerOrAdmin,
@@ -91,7 +93,7 @@ router.post(
   requireSignin,
   requireProjectAccess,
   requireProjectAdmin,
-  addProjectMember,
+  addProjectMembers,
   handleAuthError
 );
 router.put(
@@ -138,6 +140,7 @@ router.post(
   "/boards/:boardId/columns",
   requireSignin,
   requireBoardAccess,
+  requireProjectAdmin,
   createColumn,
   handleAuthError
 );
@@ -145,6 +148,7 @@ router.put(
   "/columns/:columnId",
   requireSignin,
   requireColumnAccess,
+  requireProjectAdmin,
   updateColumn,
   handleAuthError
 );
@@ -152,6 +156,7 @@ router.delete(
   "/columns/:columnId",
   requireSignin,
   requireColumnAccess,
+  requireProjectAdmin,
   deleteColumn,
   handleAuthError
 );
@@ -222,6 +227,9 @@ router.get(
   getProjectStats,
   handleAuthError
 );
+
+router.get("/workspaces/:workspaceId/projects/archived", requireSignin, requireWorkspaceMember, requireWorkspaceAdmin, getArchivedProjects);
+router.post("/projects/:projectId/restore", requireSignin, requireProjectAccess, requireProjectAdmin, restoreProject);
 
 router.use(handleAuthError);
 

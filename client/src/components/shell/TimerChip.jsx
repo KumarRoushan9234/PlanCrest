@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Square } from "lucide-react";
 import { productivityService, formatClock } from "../../services/productivityService";
-import { maskId } from "../../utils/idMasker";
+import { taskPath } from "../../utils/links";
 
 /** Shows the running task timer anywhere in the app, with a one-click stop. */
 export default function TimerChip() {
@@ -26,25 +26,20 @@ export default function TimerChip() {
 
   if (!entry) return null;
 
-  const stop = async (e) => {
-    e.stopPropagation();
+  const stop = async () => {
     await productivityService.stopTimer().catch(() => {});
     window.dispatchEvent(new Event("pc:timer"));
   };
   const task = entry.task;
+  const what = task ? `Timing ${task.taskKey}: ${task.title}` : "Timer running";
 
   return (
-    <button
-      className="pc-btn sm"
-      style={{ gap: 8 }}
-      onClick={() => task && navigate(`/project/${maskId(task.project)}/task/${maskId(task._id)}`)}
-      title={task ? `Timing ${task.taskKey}: ${task.title}` : "Timer running"}
-    >
-      <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--red, #e5675f)" }} aria-hidden />
-      <span className="pc-mono">{formatClock((now - new Date(entry.startTime)) / 1000)}</span>
-      <span role="button" tabIndex={0} aria-label="Stop timer" onClick={stop} onKeyDown={(e) => e.key === "Enter" && stop(e)} style={{ display: "inline-flex" }}>
-        <Square size={12} />
-      </span>
-    </button>
+    <span className="pc-timer">
+      <button onClick={() => task && navigate(taskPath(task))} title={what} aria-label={what}>
+        <i aria-hidden />
+        <span className="pc-mono">{formatClock((now - new Date(entry.startTime)) / 1000)}</span>
+      </button>
+      <button onClick={stop} aria-label="Stop timer"><Square size={12} /></button>
+    </span>
   );
 }

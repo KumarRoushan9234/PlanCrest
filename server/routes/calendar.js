@@ -18,8 +18,6 @@ import { requireEventAccess } from "../middlewares/resourceAccess.js";
 
 const router = express.Router();
 
-console.log("📅 Initializing calendar routes");
-
 // All routes require authentication
 router.use(requireAuth);
 
@@ -105,7 +103,6 @@ router.post("/calendar/events/:eventId/attendees", requireEventAccess, addEventA
  */
 router.delete("/calendar/events/:eventId/attendees/:userId", requireEventAccess, removeEventAttendee);
 
-
 /**
  * @route   GET /api/calendar/integrations
  * @desc    Get user's calendar integrations
@@ -147,8 +144,6 @@ router.get("/calendar/availability", checkUserAvailability);
  * @access  Private
  */
 router.post("/calendar/find-time", findMeetingTime);
-
-console.log("✅ Calendar routes initialized successfully");
 
 export default router;
 

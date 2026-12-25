@@ -1,8 +1,12 @@
+import fs from "node:fs";
 import mongoose from "mongoose";
 import User from "../models/user.js";
 import Attachment from "../models/attachment.js";
+import StoredFile from "../models/storedFile.js";
 import { HttpError, getAccessibleProjectIds, getWorkspaceAccess } from "../utils/workspaceAccess.js";
-import { uploadImage, uploadRaw, deleteAsset, isStorageConfigured } from "../config/cloudinary.js";
+import { canOpenFile } from "../utils/fileAccess.js";
+import { deleteFileIfUnused, diskPath, saveFile } from "../utils/storage.js";
+import { sanitizeUser } from "../utils/accounts.js";
 
 const fail = (res, error, fallback) => {
   if (error instanceof HttpError) {
@@ -12,73 +16,31 @@ const fail = (res, error, fallback) => {
   return res.status(500).json({ success: false, message: fallback });
 };
 
-const requireStorage = () => {
-  if (!isStorageConfigured()) {
-    throw new HttpError(503, "File storage isn't configured. Add Cloudinary credentials to server/.env to enable uploads.");
-  }
+const discard = (file) => file && fs.rm(file.path, { force: true }, () => {});
+
+const assertProject = async (workspaceId, projectId, userId, access) => {
+  const allowed = await getAccessibleProjectIds(workspaceId, userId, access);
+  if (!allowed.some((id) => String(id) === String(projectId))) throw new HttpError(403, "You don't have access to that project");
 };
 
-const getAccess = getWorkspaceAccess;
-const accessibleProjectIds = getAccessibleProjectIds;
-
-const buildAttachmentPayload = (file, uploadResult) => ({
-  url: uploadResult.secure_url,
-  publicId: uploadResult.public_id,
-  resourceType: uploadResult.resource_type,
-  format: uploadResult.format,
-  folder: uploadResult.folder,
-  bytes: uploadResult.bytes || file.size,
-  version: uploadResult.version,
-  width: uploadResult.width,
-  height: uploadResult.height,
-  originalName: file.originalname,
-  filename: uploadResult.public_id?.split("/").pop() || file.originalname,
-  mimeType: file.mimetype,
-  size: file.size,
-  thumbnailUrl: uploadResult.secure_url,
-  provider: "cloudinary",
-});
-
-/** GET /api/uploads/status: lets the UI explain when storage isn't set up */
-export const getStorageStatus = (req, res) => res.json({ success: true, enabled: isStorageConfigured() });
+/** GET /api/uploads/status */
+export const getStorageStatus = (req, res) => res.json({ success: true, enabled: true });
 
 export const uploadProfilePhoto = async (req, res) => {
   try {
-    const userId = req.auth._id;
-    requireStorage();
     if (!req.file) throw new HttpError(400, "No file provided");
-
-    const user = await User.findById(userId);
+    const user = await User.findById(req.auth._id);
     if (!user) throw new HttpError(404, "User not found");
 
-    const previousPublicId = user.avatar?.publicId;
-    const result = await uploadImage(req.file.buffer, {
-      folder: "users/profile_photos",
-      transformation: [{ width: 512, height: 512, crop: "fill", gravity: "face" }],
-    });
-
-    user.avatar = {
-      url: result.secure_url,
-      publicId: result.public_id,
-      format: result.format,
-      bytes: result.bytes,
-      width: result.width,
-      height: result.height,
-      folder: result.folder,
-      version: result.version,
-    };
+    const previous = user.avatar?.url;
+    const file = await saveFile(req.file, { kind: "avatar", uploadedBy: user._id });
+    user.avatar = { url: file.url, publicId: file.publicId };
     await user.save();
+    await deleteFileIfUnused(previous);
 
-    if (previousPublicId && previousPublicId !== result.public_id) {
-      deleteAsset(previousPublicId, "image");
-    }
-
-    return res.json({
-      success: true,
-      message: "Profile photo updated",
-      data: { avatar: user.avatar, user: await User.findById(userId) },
-    });
+    return res.json({ success: true, message: "Profile photo updated", data: { avatar: user.avatar, user: sanitizeUser(user) } });
   } catch (error) {
+    discard(req.file);
     return fail(res, error, "Failed to upload profile photo");
   }
 };
@@ -87,53 +49,64 @@ export const uploadDocument = async (req, res) => {
   try {
     const userId = req.auth._id;
     const { workspaceId, projectId } = req.body;
-    requireStorage();
     if (!req.file) throw new HttpError(400, "No file provided");
 
-    const access = await getAccess(workspaceId, userId);
-    if (projectId) {
-      const allowed = await accessibleProjectIds(workspaceId, userId, access);
-      if (!allowed.some((id) => String(id) === String(projectId))) {
-        throw new HttpError(403, "You don't have access to that project");
-      }
-    }
+    const access = await getWorkspaceAccess(workspaceId, userId);
+    if (projectId) await assertProject(workspaceId, projectId, userId, access);
 
-    const result = await uploadRaw(req.file.buffer, { folder: `documents/${workspaceId}` });
-    const data = buildAttachmentPayload(req.file, result);
-
+    const file = await saveFile(req.file, { kind: "document", uploadedBy: userId });
     const attachment = await Attachment.create({
-      ...data,
+      ...file,
       attachedTo: { model: "Document", id: workspaceId },
       project: projectId || null,
       workspace: workspaceId,
       uploadedBy: userId,
     });
-
     return res.status(201).json({ success: true, message: "Document uploaded successfully", data: attachment });
   } catch (error) {
+    discard(req.file);
     return fail(res, error, "Failed to upload document");
   }
 };
 
 export const uploadChatAttachment = async (req, res) => {
   try {
-    const userId = req.auth._id;
-    const { workspaceId } = req.body;
-    requireStorage();
     if (!req.file) throw new HttpError(400, "No file provided");
-    if (workspaceId) await getAccess(workspaceId, userId);
+    await getWorkspaceAccess(req.body.workspaceId, req.auth._id);
+    const file = await saveFile(req.file, { kind: "chat", uploadedBy: req.auth._id });
+    return res.status(201).json({ success: true, message: "Attachment uploaded successfully", data: file });
+  } catch (error) {
+    discard(req.file);
+    return fail(res, error, "Failed to upload attachment");
+  }
+};
 
-    const folder = `chat_attachments/${workspaceId || "general"}`;
-    const isImage = req.file.mimetype.startsWith("image/");
-    const result = await (isImage ? uploadImage(req.file.buffer, { folder }) : uploadRaw(req.file.buffer, { folder }));
+// Types a browser can show without running anything. The rest download.
+const SHOWN = /^(image\/(?!svg)[\w.+-]+|video\/[\w.+-]+|audio\/[\w.+-]+|application\/pdf|text\/(plain|csv))$/;
 
-    return res.status(201).json({
-      success: true,
-      message: "Attachment uploaded successfully",
-      data: buildAttachmentPayload(req.file, result),
+/** GET /api/files/:id/:name: a file kept on this server, for people allowed to open it */
+export const openFile = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const file = mongoose.isValidObjectId(id) ? await StoredFile.findById(id).lean() : null;
+    if (!file || file.provider !== "local" || !(await canOpenFile(file, req.auth._id))) {
+      return res.status(404).json({ error: "File not found" });
+    }
+    const shown = SHOWN.test(file.mimeType) && req.query.download === undefined;
+    res.set({
+      "Content-Type": /^text\//.test(file.mimeType) ? "text/plain; charset=utf-8" : file.mimeType,
+      "Content-Disposition": `${shown ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      "Cache-Control": "private, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+    });
+    // Chrome's PDF viewer doesn't work in a sandbox
+    if (file.mimeType !== "application/pdf") res.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    return res.sendFile(diskPath(id), { headers: { "Content-Type": res.get("Content-Type") }, dotfiles: "allow" }, (error) => {
+      if (!error || res.headersSent) return;
+      res.status(404).json({ error: "File not found" });
     });
   } catch (error) {
-    return fail(res, error, "Failed to upload attachment");
+    return next(error);
   }
 };
 
@@ -142,8 +115,8 @@ export const listDocuments = async (req, res) => {
     const userId = req.auth._id;
     const { workspaceId, projectId } = req.query;
 
-    const access = await getAccess(workspaceId, userId);
-    const allowed = await accessibleProjectIds(workspaceId, userId, access);
+    const access = await getWorkspaceAccess(workspaceId, userId);
+    const allowed = await getAccessibleProjectIds(workspaceId, userId, access);
 
     const filter = {
       workspace: workspaceId,
@@ -175,10 +148,10 @@ export const listDocuments = async (req, res) => {
 
 const loadOwnedDocument = async (documentId, userId, verb) => {
   if (!mongoose.Types.ObjectId.isValid(documentId)) throw new HttpError(404, "Document not found");
-  const document = await Attachment.findById(documentId);
+  const document = await Attachment.findOne({ _id: documentId, "attachedTo.model": "Document" });
   if (!document || document.isDeleted) throw new HttpError(404, "Document not found");
 
-  const access = await getAccess(document.workspace, userId);
+  const access = await getWorkspaceAccess(document.workspace, userId);
   if (!access.isManager && String(document.uploadedBy) !== String(userId)) {
     throw new HttpError(403, `Only the uploader or a workspace admin can ${verb} this file`);
   }
@@ -188,12 +161,8 @@ const loadOwnedDocument = async (documentId, userId, verb) => {
 export const deleteDocument = async (req, res) => {
   try {
     const document = await loadOwnedDocument(req.params.documentId, req.auth._id, "delete");
-
-    if (document.publicId) {
-      await deleteAsset(document.publicId, document.resourceType || "raw");
-    }
     await document.deleteOne();
-
+    await deleteFileIfUnused(document.url);
     return res.json({ success: true, message: "Document deleted" });
   } catch (error) {
     return fail(res, error, "Failed to delete document");

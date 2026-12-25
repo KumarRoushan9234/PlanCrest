@@ -116,6 +116,11 @@ const projectSchema = new Schema(
         options: [String],
       },
     ],
+    // Highest task number handed out, so concurrent creates never collide
+    taskCounter: {
+      type: Number,
+      default: 0,
+    },
     // Project deadline
     deadline: {
       type: Date,

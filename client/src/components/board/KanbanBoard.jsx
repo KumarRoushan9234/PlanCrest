@@ -1,39 +1,33 @@
+import { useEffect, useState } from "react";
 import { DragDropContext, Draggable, Droppable } from "@hello-pangea/dnd";
-import { CalendarDays, CheckSquare } from "lucide-react";
-import { BOARD_STATUSES } from "./boardConfig";
-import { AvatarStack, Badge, PRIORITY_META, STATUS_META, cn, formatDate } from "../ui";
+import { AvatarStack, STATUS_META, cn } from "../ui";
+import TaskList from "../task/TaskList";
+import { dueInfo } from "../task/taskDates";
+import { groupByStatus } from "./statusGroups";
 
-const dueTone = (task) => {
-  if (!task.dueDate || task.status === "done") return "";
-  const d = new Date(task.dueDate).setHours(0, 0, 0, 0);
-  const today = new Date().setHours(0, 0, 0, 0);
-  return d < today ? "red" : d === today ? "amber" : "";
+const PHONE = "(max-width: 700px)";
+
+const useMedia = (query) => {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const list = matchMedia(query);
+    const update = () => setMatches(list.matches);
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, [query]);
+  return matches;
 };
 
-export function TaskCard({ task, onOpen, showProject = false, dragging = false }) {
-  const tone = dueTone(task);
+function TaskCard({ task, onOpen, showProject, dragging }) {
+  const due = dueInfo(task);
   return (
-    <div className={cn("pc-taskcard", dragging && "dragging")} onClick={onOpen} role="button" tabIndex={0} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onOpen?.()}>
-      <div className="top">
-        {task.taskKey && <span className="pc-mono pc-dim">{task.taskKey}</span>}
-        {showProject && task.project?.name && <span className="pc-badge" style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis" }}>{task.project.name}</span>}
-        <span className="grow" />
-        <span className="pc-dot" style={{ background: PRIORITY_META[task.priority]?.color }} title={`${PRIORITY_META[task.priority]?.label ?? ""} priority`} />
-      </div>
+    <div className={cn("pc-taskcard", dragging && "dragging")} onClick={onOpen}>
       <div className="title">{task.title}</div>
       <div className="meta">
-        {task.dueDate && (
-          <Badge tone={tone}>
-            <CalendarDays size={11} />
-            {formatDate(task.dueDate)}
-          </Badge>
-        )}
-        {task.subtaskCount > 0 && (
-          <span className="chip" title="Subtasks done">
-            <CheckSquare size={12} />
-            {task.subtaskDone}/{task.subtaskCount}
-          </span>
-        )}
+        <span className="pc-mono">{task.taskKey}</span>
+        {showProject && <span className="detail">{task.project?.name}</span>}
+        {task.priority === "high" && <span className="pc-tag red">High</span>}
+        {due && <span className={cn("due", due.tone)}>{due.text}</span>}
         <span className="grow" />
         <AvatarStack users={task.assignees || []} max={3} />
       </div>
@@ -41,54 +35,55 @@ export function TaskCard({ task, onOpen, showProject = false, dragging = false }
   );
 }
 
-/**
- * Status-column kanban board with drag and drop.
- * onMove(task, toStatus) is called after an optimistic local move; the parent persists it.
- */
-export default function KanbanBoard({ tasks, onMove, onOpen, showProject = false, statuses = BOARD_STATUSES, emptyHint = "Drop tasks here" }) {
-  const byStatus = Object.fromEntries(statuses.map((s) => [s, []]));
-  for (const t of tasks) if (byStatus[t.status]) byStatus[t.status].push(t);
+/** Drag tasks between statuses. Empty columns fold away, and phones get a list with status pickers. */
+export default function KanbanBoard({ tasks, onMove, onOpen, showProject = false }) {
+  const isPhone = useMedia(PHONE);
+  const columns = groupByStatus(tasks);
 
-  const onDragEnd = (result) => {
-    const { destination, source, draggableId } = result;
+  if (isPhone) return <TaskList groups={columns.filter((c) => c.tasks.length)} onOpen={onOpen} onStatus={onMove} showProject={showProject} />;
+
+  const onDragEnd = ({ destination, source, draggableId }) => {
     if (!destination || destination.droppableId === source.droppableId) return;
-    const task = tasks.find((t) => t._id === draggableId);
-    if (task) onMove(task, destination.droppableId);
+    onMove(tasks.find((t) => t._id === draggableId), destination.droppableId);
   };
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
-      <div className="pc-board">
-        {statuses.map((status) => {
-          const meta = STATUS_META[status];
-          const items = byStatus[status];
-          return (
-            <section key={status} className="pc-col" aria-label={meta.label}>
-              <header>
-                <span className="pc-dot" style={{ background: meta.color }} />
-                <b>{meta.label}</b>
-                <span className="count">{items.length}</span>
-              </header>
-              <Droppable droppableId={status}>
-                {(provided, snapshot) => (
-                  <div ref={provided.innerRef} {...provided.droppableProps} className={cn("pc-col-body", snapshot.isDraggingOver && "over")}>
-                    {items.map((task, index) => (
-                      <Draggable key={task._id} draggableId={task._id} index={index}>
-                        {(drag, state) => (
-                          <div ref={drag.innerRef} {...drag.draggableProps} {...drag.dragHandleProps} style={drag.draggableProps.style}>
-                            <TaskCard task={task} showProject={showProject} dragging={state.isDragging} onOpen={() => onOpen(task)} />
-                          </div>
-                        )}
-                      </Draggable>
-                    ))}
-                    {provided.placeholder}
-                    {items.length === 0 && !snapshot.isDraggingOver && <div className="pc-col-empty">{emptyHint}</div>}
-                  </div>
-                )}
-              </Droppable>
-            </section>
-          );
-        })}
+      <div className="pc-board" style={{ gridTemplateColumns: columns.map((c) => (c.tasks.length ? "minmax(176px, 1fr)" : "48px")).join(" ") }}>
+        {columns.map(({ status, label, tasks: items }) => (
+          <section key={status} className={cn("pc-col", !items.length && "empty")} aria-label={label}>
+            <header>
+              <span className="pc-dot" style={{ background: STATUS_META[status].color }} />
+              <b>{label}</b>
+              {items.length > 0 && <span className="count">{items.length}</span>}
+            </header>
+            <Droppable droppableId={status}>
+              {(provided, snapshot) => (
+                <div ref={provided.innerRef} {...provided.droppableProps} className={cn("pc-col-body", snapshot.isDraggingOver && "over")}>
+                  {items.map((task, index) => (
+                    <Draggable key={task._id} draggableId={task._id} index={index} isDragDisabled={!onMove}>
+                      {(drag, state) => (
+                        <div
+                          ref={drag.innerRef}
+                          {...drag.draggableProps}
+                          {...drag.dragHandleProps}
+                          onKeyDown={(e) => {
+                            // Space lifts the card for keyboard moves; Enter opens it
+                            if (e.key === "Enter") onOpen(task);
+                            else drag.dragHandleProps?.onKeyDown?.(e);
+                          }}
+                        >
+                          <TaskCard task={task} showProject={showProject} dragging={state.isDragging} onOpen={() => onOpen(task)} />
+                        </div>
+                      )}
+                    </Draggable>
+                  ))}
+                  {provided.placeholder}
+                </div>
+              )}
+            </Droppable>
+          </section>
+        ))}
       </div>
     </DragDropContext>
   );

@@ -9,10 +9,12 @@ import { getAuth } from "firebase-admin/auth";
 export const isFirebaseEnabled = () => Boolean(process.env.FIREBASE_PROJECT_ID);
 
 let auth = null;
+let projectId = null;
 
 export const getFirebaseAuth = () => {
   if (!isFirebaseEnabled()) return null;
-  if (auth) return auth;
+  // An admin can change the project while the server runs
+  if (auth && projectId === process.env.FIREBASE_PROJECT_ID) return auth;
 
   const { FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY } = process.env;
   const options = { projectId: FIREBASE_PROJECT_ID };
@@ -24,7 +26,8 @@ export const getFirebaseAuth = () => {
     });
   }
 
-  const app = getApps()[0] || initializeApp(options);
+  projectId = FIREBASE_PROJECT_ID;
+  const app = getApps().find((a) => a.name === projectId) || initializeApp(options, projectId);
   auth = getAuth(app);
   return auth;
 };

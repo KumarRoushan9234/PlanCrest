@@ -1,5 +1,4 @@
 import mongoose from "mongoose";
-import { encryptedString } from "../utils/crypto.js";
 const { Schema } = mongoose;
 
 const userSchema = new Schema(
@@ -18,8 +17,6 @@ const userSchema = new Schema(
     password: {
       type: String,
       required: true,
-      minlength: 6,
-      maxlength: 64,
     },
     avatar: {
       url: { type: String, default: null },
@@ -45,6 +42,7 @@ const userSchema = new Schema(
       type: String,
       trim: true,
     },
+    gender: { type: String, enum: ["male", "female", "other", "not specified"], default: "not specified" },
     bio: {
       type: String,
       trim: true,
@@ -58,21 +56,6 @@ const userSchema = new Schema(
       city: { type: String, trim: true },
       country: { type: String, trim: true },
       timezone: { type: String, default: "UTC" },
-    },
-    // Email Configuration for sending emails on behalf of user
-    emailConfig: {
-      service: { 
-        type: String, 
-        enum: ["gmail", "outlook", "zoho", "custom"],
-        default: "gmail"
-      },
-      user: { type: String, trim: true }, // Email address
-      password: encryptedString, // App password or OAuth token, encrypted at rest
-      host: { type: String, trim: true }, // For custom SMTP
-      port: { type: Number }, // For custom SMTP
-      secure: { type: Boolean, default: true }, // Use TLS
-      isConfigured: { type: Boolean, default: false },
-      lastVerified: { type: Date },
     },
     // Skills and Expertise
     skills: [
@@ -88,51 +71,6 @@ const userSchema = new Schema(
       github: { type: String, trim: true },
       twitter: { type: String, trim: true },
       website: { type: String, trim: true },
-    },
-    // Personal Integrations (User-level integrations)
-    integrations: {
-      github: {
-        connected: { type: Boolean, default: false },
-        username: { type: String },
-        accessToken: { type: String },
-        refreshToken: { type: String },
-        connectedAt: { type: Date },
-      },
-      gitlab: {
-        connected: { type: Boolean, default: false },
-        username: { type: String },
-        accessToken: { type: String },
-        refreshToken: { type: String },
-        connectedAt: { type: Date },
-      },
-      google: {
-        connected: { type: Boolean, default: false },
-        email: { type: String },
-        accessToken: { type: String },
-        refreshToken: { type: String },
-        scopes: [String], // drive, calendar, meet
-        connectedAt: { type: Date },
-      },
-      slack: {
-        connected: { type: Boolean, default: false },
-        userId: { type: String },
-        teamId: { type: String },
-        accessToken: { type: String },
-        connectedAt: { type: Date },
-      },
-      figma: {
-        connected: { type: Boolean, default: false },
-        userId: { type: String },
-        accessToken: { type: String },
-        connectedAt: { type: Date },
-      },
-      zoom: {
-        connected: { type: Boolean, default: false },
-        userId: { type: String },
-        accessToken: { type: String },
-        refreshToken: { type: String },
-        connectedAt: { type: Date },
-      },
     },
     // Preferences
     language: {
@@ -243,6 +181,8 @@ const userSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    // Registered while email was off: the address was never proven to be theirs
+    emailUnchecked: { type: Boolean },
     verificationCode: {
       type: String,
       default: "",
@@ -258,12 +198,15 @@ const userSchema = new Schema(
       type: String,
       default: "",
     },
-    twoFactorEnabled: {
-      type: Boolean,
-      default: false,
-    },
-    twoFactorSecret: {
-      type: String,
+    // One-time link from an admin with which the person chooses a password. SHA-256.
+    signInToken: { type: String },
+    signInTokenExpires: { type: Date },
+    // Set while an admin has switched the account off
+    deactivatedAt: { type: Date },
+    // Raised to sign out every session issued before it
+    sessionVersion: {
+      type: Number,
+      default: 0,
     },
     // Activity Tracking
     stats: {
@@ -335,8 +278,9 @@ const userSchema = new Schema(
         delete ret.verificationCodeExpires;
         delete ret.passwordResetCode;
         delete ret.passwordResetCodeExpires;
-        delete ret.twoFactorSecret;
-        if (ret.emailConfig) delete ret.emailConfig.password;
+        delete ret.signInToken;
+        delete ret.signInTokenExpires;
+        delete ret.sessionVersion;
         return ret;
       },
     },
@@ -345,6 +289,7 @@ const userSchema = new Schema(
 
 // Indexes for better query performance
 userSchema.index({ email: 1 }, { unique: true });
+userSchema.index({ signInToken: 1 }, { sparse: true });
 userSchema.index({ lastActive: -1 });
 userSchema.index({ status: 1 });
 userSchema.index({ "location.timezone": 1 });

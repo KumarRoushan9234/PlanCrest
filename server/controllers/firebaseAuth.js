@@ -1,8 +1,41 @@
-import crypto from "crypto";
 import User from "../models/user.js";
+import WorkspaceInvitation from "../models/workspaceInvitation.js";
 import { getFirebaseAuth, isFirebaseEnabled } from "../config/firebaseAdmin.js";
-import { hashPassword } from "../utils/auth.js";
-import { setAuthCookie, signSessionToken } from "../utils/session.js";
+import { sanitizeUser, unusablePassword } from "../utils/accounts.js";
+import { getInstance, needsSetup } from "../utils/instance.js";
+import { startSession } from "../utils/session.js";
+
+/** Find or create the account for a Google identity whose email Google has verified. */
+export const linkGoogleAccount = async ({ uid, email, name, picture }) => {
+  const user = await User.findOne({ email });
+  if (!user) {
+    return User.create({
+      name: name || email.split("@")[0],
+      email,
+      // Google users sign in without a password; store an unusable random one
+      password: await unusablePassword(),
+      avatar: { url: picture },
+      isVerified: true,
+      isFirebaseUser: true,
+      firebaseUid: uid,
+    });
+  }
+  if (user.firebaseUid) return user;
+
+  if (!user.isVerified || user.emailUnchecked) {
+    // Whoever registered never proved they own this inbox, so their password and
+    // any session must not carry over to the real owner.
+    user.password = await unusablePassword();
+    user.sessionVersion += 1;
+    if (name) user.name = name;
+  }
+  user.firebaseUid = uid;
+  user.isFirebaseUser = true;
+  user.isVerified = true;
+  user.emailUnchecked = undefined;
+  if (picture && !user.avatar?.url) user.avatar = { url: picture };
+  return user.save();
+};
 
 /**
  * Exchange a Firebase ID token (from Google sign-in on the client) for a
@@ -32,47 +65,29 @@ export const firebaseAuth = async (req, res) => {
       return res.status(400).json({ error: "Your Google account email is not verified" });
     }
 
-    const normalizedEmail = email.toLowerCase();
-    let user = await User.findOne({ email: normalizedEmail });
-
-    if (user) {
-      if (user.firebaseUid && user.firebaseUid !== uid) {
-        return res.status(409).json({ error: "This email is linked to a different Google account" });
+    const address = email.toLowerCase();
+    if (!(await User.exists({ email: address }))) {
+      if (await needsSetup()) return res.status(409).json({ error: "PlanCrest hasn't been set up yet", code: "SETUP_NEEDED" });
+      const { join, joinDomain } = await getInstance();
+      const invited = await WorkspaceInvitation.exists({ email: address, status: "pending", expiresAt: { $gt: new Date() } });
+      if (!invited && join !== "anyone" && !(join === "domain" && joinDomain && address.endsWith(`@${joinDomain}`))) {
+        return res.status(403).json({ error: "Accounts here are created by an admin. Ask them to add you.", code: "INVITE_ONLY" });
       }
-      if (!user.firebaseUid) {
-        user.firebaseUid = uid;
-        user.isFirebaseUser = true;
-        user.isVerified = true;
-        if (picture && !user.picture) user.picture = picture;
-        await user.save();
-      }
-    } else {
-      user = await User.create({
-        name: name || normalizedEmail.split("@")[0],
-        email: normalizedEmail,
-        // Google users sign in without a password; store an unusable random one
-        password: await hashPassword(crypto.randomBytes(32).toString("hex")),
-        picture: picture || "/avatar.png",
-        isVerified: true,
-        isFirebaseUser: true,
-        firebaseUid: uid,
-      });
     }
 
-    const token = signSessionToken(user);
-    setAuthCookie(res, token);
+    const user = await linkGoogleAccount({ uid, email: address, name, picture });
+    if (user.firebaseUid !== uid) {
+      return res.status(409).json({ error: "This email is linked to a different Google account" });
+    }
 
-    const userData = user.toObject();
-    delete userData.password;
-    delete userData.verificationCode;
-    delete userData.passwordResetCode;
-    res.json({ ...userData, token });
+    if (user.deactivatedAt) {
+      return res.status(403).json({ error: "This account has been deactivated. Ask an admin to turn it back on." });
+    }
+
+    await User.updateOne({ _id: user._id }, { lastActive: new Date() });
+    res.json({ ...sanitizeUser(user), token: startSession(req, res, user) });
   } catch (error) {
     console.error("Error in Firebase auth:", error);
     res.status(500).json({ error: "Internal server error" });
   }
-};
-
-export const authConfig = (req, res) => {
-  res.json({ googleSignIn: isFirebaseEnabled() });
 };

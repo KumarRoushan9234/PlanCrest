@@ -1,289 +1,79 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, {
-  createContext,
-  useContext,
-  useState,
-  useEffect,
-  useCallback,
-} from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { workspaceService } from "../services/workspaceService";
-import toast from "react-hot-toast";
 import { useAuth } from "./AuthContext";
 
-const WorkspaceContext = createContext();
+const LAST_WORKSPACE = "pc:workspace";
 
-export const useWorkspace = () => {
-  const context = useContext(WorkspaceContext);
-  if (!context) {
-    throw new Error("useWorkspace must be used within a WorkspaceProvider");
-  }
-  return context;
-};
+const WorkspaceContext = createContext(null);
+export const useWorkspace = () => useContext(WorkspaceContext);
 
-export const WorkspaceProvider = ({ children }) => {
-  const { isAuthenticated } = useAuth();
+/** The workspaces this person is in, the one that is open, and who is in it. Actions throw the server's `{ error }`. */
+export function WorkspaceProvider({ children }) {
+  const userId = useAuth().user?._id;
   const [workspaces, setWorkspaces] = useState([]);
-  const [currentWorkspace, setCurrentWorkspace] = useState(null);
+  const [currentId, setCurrentId] = useState(() => localStorage.getItem(LAST_WORKSPACE));
   const [workspaceMembers, setWorkspaceMembers] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState("loading"); // of the first fetch: loading | ready | failed
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      fetchUserWorkspaces();
-    }
-  }, [isAuthenticated]);
+  const currentWorkspace = workspaces.find((w) => w._id === currentId) || workspaces[0] || null;
+  const workspaceId = currentWorkspace?._id;
 
-  useEffect(() => {
-    if (currentWorkspace?._id) {
-      fetchWorkspaceMembers(currentWorkspace._id);
-    }
-  }, [currentWorkspace?._id]);
+  const switchWorkspace = useCallback((workspace) => {
+    localStorage.setItem(LAST_WORKSPACE, workspace._id);
+    setCurrentId(workspace._id);
+  }, []);
 
-  const fetchUserWorkspaces = useCallback(async () => {
-    try {
-      setLoading(true);
-      const response = await workspaceService.getUserWorkspaces();
-      setWorkspaces(response.data || []);
-
-      // Set first workspace as current if no current workspace
-      if (response.data && response.data.length > 0) {
-        setCurrentWorkspace((prev) => prev || response.data[0]);
-      }
-    } catch (error) {
-      console.error("Error fetching workspaces:", error);
-      toast.error("Failed to fetch workspaces");
-    } finally {
-      setLoading(false);
-    }
-  }, []); // Empty dependency array to prevent infinite loops
-
-  const createWorkspace = async (workspaceData) => {
-    try {
-      setLoading(true);
-      const response = await workspaceService.createWorkspace(workspaceData);
-      const newWorkspace = response.data;
-
-      setWorkspaces((prev) => [...prev, newWorkspace]);
-      setCurrentWorkspace(newWorkspace);
-
-      toast.success("Workspace created successfully!");
-      return newWorkspace;
-    } catch (error) {
-      console.error("Error creating workspace:", error);
-      toast.error(error.error || "Failed to create workspace");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const updateWorkspace = async (workspaceId, updateData) => {
-    try {
-      setLoading(true);
-      const response = await workspaceService.updateWorkspace(
-        workspaceId,
-        updateData
-      );
-      const updatedWorkspace = response.data;
-
-      setWorkspaces((prev) =>
-        prev.map((ws) => (ws._id === workspaceId ? updatedWorkspace : ws))
-      );
-
-      if (currentWorkspace?._id === workspaceId) {
-        setCurrentWorkspace(updatedWorkspace);
-      }
-
-      toast.success("Workspace updated successfully!");
-      return updatedWorkspace;
-    } catch (error) {
-      console.error("Error updating workspace:", error);
-      toast.error(error.error || "Failed to update workspace");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const deleteWorkspace = async (workspaceId) => {
-    try {
-      setLoading(true);
-      await workspaceService.deleteWorkspace(workspaceId);
-
-      setWorkspaces((prev) => prev.filter((ws) => ws._id !== workspaceId));
-
-      if (currentWorkspace?._id === workspaceId) {
-        setCurrentWorkspace(workspaces[0] || null);
-      }
-
-      toast.success("Workspace archived successfully!");
-    } catch (error) {
-      console.error("Error deleting workspace:", error);
-      toast.error(error.error || "Failed to archive workspace");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const switchWorkspace = async (workspace) => {
-    try {
-      setCurrentWorkspace(workspace);
-      toast.success(`Switched to ${workspace.name}`);
-    } catch (error) {
-      console.error("Error switching workspace:", error);
-      toast.error("Failed to switch workspace");
-    }
-  };
-
-  const fetchWorkspaceMembers = async (workspaceId) => {
-    try {
-      const response = await workspaceService.getWorkspaceMembers(workspaceId);
-      setWorkspaceMembers(response.data || []);
-    } catch (error) {
-      console.error("Error fetching workspace members:", error);
-      // Don't show toast for this as it might be called frequently
-    }
-  };
-
-  const inviteToWorkspace = async (workspaceId, inviteData) => {
-    try {
-      setLoading(true);
-      const response = await workspaceService.inviteToWorkspace(
-        workspaceId,
-        inviteData
-      );
-      toast.success("Invitation sent successfully!");
-      return response;
-    } catch (error) {
-      console.error("Error inviting to workspace:", error);
-      toast.error(error.error || "Failed to send invitation");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const addWorkspaceMember = async (workspaceId, memberData) => {
-    try {
-      setLoading(true);
-      const response = await workspaceService.addWorkspaceMember(
-        workspaceId,
-        memberData
-      );
-
-      // Refresh members list
-      await fetchWorkspaceMembers(workspaceId);
-
-      toast.success("Member added successfully!");
-      return response;
-    } catch (error) {
-      console.error("Error adding member:", error);
-      toast.error(error.error || "Failed to add member");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const removeWorkspaceMember = async (workspaceId, userId) => {
-    try {
-      setLoading(true);
-      await workspaceService.removeWorkspaceMember(workspaceId, userId);
-
-      // Refresh members list
-      await fetchWorkspaceMembers(workspaceId);
-
-      toast.success("Member removed successfully!");
-    } catch (error) {
-      console.error("Error removing member:", error);
-      toast.error(error.error || "Failed to remove member");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const updateWorkspaceMember = async (workspaceId, userId, updateData) => {
-    try {
-      setLoading(true);
-      await workspaceService.updateWorkspaceMember(
-        workspaceId,
-        userId,
-        updateData
-      );
-
-      // Refresh members list
-      await fetchWorkspaceMembers(workspaceId);
-
-      toast.success("Member updated successfully!");
-    } catch (error) {
-      console.error("Error updating member:", error);
-      toast.error(error.error || "Failed to update member");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const acceptInvitation = useCallback(
-    async (token) => {
+  /** Pass an id to open that workspace, such as one just joined. */
+  const fetchUserWorkspaces = useCallback(
+    async (openId) => {
       try {
-        setLoading(true);
-        const response = await workspaceService.acceptInvitation(token);
-
-        // Refresh workspaces after accepting invitation
-        await fetchUserWorkspaces();
-
-        toast.success("Successfully joined the workspace!");
-        return response;
-      } catch (error) {
-        console.error("Error accepting invitation:", error);
-        toast.error(error.error || "Failed to accept invitation");
-        throw error;
-      } finally {
-        setLoading(false);
+        const { data } = await workspaceService.getUserWorkspaces();
+        setWorkspaces(data);
+        if (openId) switchWorkspace({ _id: openId });
+        setStatus("ready");
+      } catch {
+        setStatus((s) => (s === "ready" ? s : "failed"));
       }
     },
-    [fetchUserWorkspaces]
-  ); // Include fetchUserWorkspaces since it's used inside
-
-  const getInvitationDetails = useCallback(async (token) => {
-    try {
-      setLoading(true);
-      const response = await workspaceService.getInvitationDetails(token);
-      return response;
-    } catch (error) {
-      console.error("Error fetching invitation details:", error);
-      toast.error(error.error || "Failed to fetch invitation details");
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  }, []); // Empty dependency array to prevent infinite loops
-
-  const value = {
-    workspaces,
-    currentWorkspace,
-    workspaceMembers,
-    loading,
-    fetchUserWorkspaces,
-    createWorkspace,
-    updateWorkspace,
-    deleteWorkspace,
-    switchWorkspace,
-    fetchWorkspaceMembers,
-    inviteToWorkspace,
-    addWorkspaceMember,
-    removeWorkspaceMember,
-    updateWorkspaceMember,
-    acceptInvitation,
-    getInvitationDetails,
-  };
-
-  return (
-    <WorkspaceContext.Provider value={value}>
-      {children}
-    </WorkspaceContext.Provider>
+    [switchWorkspace]
   );
-};
+
+  const fetchWorkspaceMembers = useCallback(async (id) => {
+    const { data } = await workspaceService.getWorkspaceMembers(id).catch(() => ({ data: [] }));
+    setWorkspaceMembers(data || []);
+  }, []);
+
+  useEffect(() => {
+    // Signed out: the next person must not see this one's workspaces
+    setWorkspaces([]);
+    setStatus("loading");
+    if (userId) fetchUserWorkspaces();
+  }, [userId, fetchUserWorkspaces]);
+
+  useEffect(() => {
+    setWorkspaceMembers([]);
+    if (workspaceId) fetchWorkspaceMembers(workspaceId);
+  }, [workspaceId, fetchWorkspaceMembers]);
+
+  const createWorkspace = useCallback(
+    async (form) => {
+      const { data } = await workspaceService.createWorkspace(form);
+      setWorkspaces((list) => [...list, { ...data, role: "owner" }]);
+      switchWorkspace(data);
+      return data;
+    },
+    [switchWorkspace]
+  );
+
+  const updateWorkspace = useCallback(async (id, changes) => {
+    const { data } = await workspaceService.updateWorkspace(id, changes);
+    setWorkspaces((list) => list.map((w) => (w._id === id ? { ...w, name: data.name, settings: data.settings } : w)));
+  }, []);
+
+  const value = useMemo(
+    () => ({ workspaces, currentWorkspace, workspaceMembers, status, fetchUserWorkspaces, fetchWorkspaceMembers, createWorkspace, updateWorkspace, switchWorkspace }),
+    [workspaces, currentWorkspace, workspaceMembers, status, fetchUserWorkspaces, fetchWorkspaceMembers, createWorkspace, updateWorkspace, switchWorkspace]
+  );
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+}

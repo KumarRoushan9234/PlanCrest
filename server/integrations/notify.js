@@ -1,7 +1,8 @@
 import Connector from "../models/connector.js";
 import Project from "../models/project.js";
 import User from "../models/user.js";
-import { clientUrl } from "../config/env.js";
+import { publicUrl } from "../config/env.js";
+import { isFeatureOn } from "../utils/instance.js";
 import { postToSlack } from "./providers/slack.js";
 import { postToTeams } from "./providers/teams.js";
 
@@ -27,6 +28,7 @@ const DEFAULTS = { taskCreated: true, taskCompleted: true, taskAssigned: false, 
  * wants it. Fire-and-forget: a failing webhook must never break the request.
  */
 export const notifyTaskEvent = async ({ task, actorId, action, assignee }) => {
+  if (!isFeatureOn("integrations")) return;
   const eventKey = ACTION_TO_EVENT[action];
   if (!eventKey) return;
 
@@ -48,7 +50,7 @@ export const notifyTaskEvent = async ({ task, actorId, action, assignee }) => {
       title: task.title,
       subtitle: `${actor?.name ?? "Someone"} ${VERB[eventKey]}${assignee ? ` for ${assignee}` : ""}`,
       detail: `${project.name}${task.taskKey ? ` · ${task.taskKey}` : ""}`,
-      url: `${clientUrl}/dashboard/tasks`,
+      url: `${publicUrl()}/dashboard`,
     };
 
     await Promise.allSettled(

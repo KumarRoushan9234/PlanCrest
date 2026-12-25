@@ -19,8 +19,6 @@ import Workspace from "../models/workspace.js";
 
 const router = express.Router();
 
-console.log("📊 Initializing analytics routes");
-
 // All routes require authentication
 router.use(requireAuth);
 
@@ -165,8 +163,6 @@ router.get("/users/:userId/performance", requireSelfOrSharedAdmin, getUserPerfor
  * @access  Private
  */
 router.get("/calendar/events/:eventId/analytics", requireEventAccess, getEventAnalytics);
-
-console.log("✅ Analytics routes initialized successfully");
 
 export default router;
 

@@ -3,7 +3,6 @@ import {
   markNotificationAsRead,
   markAllNotificationsAsRead,
   getUnreadNotificationCount,
-  createNotification,
 } from "../utils/notificationHelpers.js";
 
 /**
@@ -14,9 +13,6 @@ export const getUserNotifications = async (req, res) => {
   try {
     const userId = req.auth._id;
     const { page = 1, limit = 20, isRead, type } = req.query;
-
-    console.log(`\n📬 Fetching notifications for user: ${userId}`);
-    console.log(`📄 Page: ${page}, Limit: ${limit}`);
 
     const query = { recipient: userId };
 
@@ -37,8 +33,6 @@ export const getUserNotifications = async (req, res) => {
       .skip((page - 1) * limit);
 
     const total = await Notification.countDocuments(query);
-
-    console.log(`✅ Found ${notifications.length} notifications (${total} total)`);
 
     res.json({
       success: true,
@@ -65,19 +59,14 @@ export const markAsRead = async (req, res) => {
     const { id } = req.params;
     const userId = req.auth._id;
 
-    console.log(`\n👁️ Marking notification as read: ${id}`);
-
     // Verify notification belongs to user
     const notification = await Notification.findOne({ _id: id, recipient: userId });
 
     if (!notification) {
-      console.log(`⚠️ Notification not found or unauthorized`);
       return res.status(404).json({ error: "Notification not found" });
     }
 
     const updatedNotification = await markNotificationAsRead(id);
-
-    console.log(`✅ Notification marked as read successfully`);
 
     res.json({
       success: true,
@@ -97,11 +86,7 @@ export const markAllAsRead = async (req, res) => {
   try {
     const userId = req.auth._id;
 
-    console.log(`\n👁️ Marking all notifications as read for user: ${userId}`);
-
     const count = await markAllNotificationsAsRead(userId);
-
-    console.log(`✅ Marked ${count} notifications as read`);
 
     res.json({
       success: true,
@@ -133,51 +118,6 @@ export const getUnreadCount = async (req, res) => {
 };
 
 /**
- * Create a notification (admin/system use)
- * POST /api/notifications
- */
-export const createNotificationHandler = async (req, res) => {
-  try {
-    const { recipient, type, title, message, link, relatedTo, workspace, project } = req.body;
-    const sender = req.auth._id;
-
-    console.log(`\n📬 Creating notification`);
-    console.log(`📌 Type: ${type}`);
-    console.log(`👤 Recipient: ${recipient}`);
-
-    if (!recipient || !type || !message) {
-      return res.status(400).json({ error: "Missing required fields" });
-    }
-
-    const notificationData = {
-      recipient,
-      recipientModel: "User",
-      sender,
-      senderModel: "User",
-      type,
-      title: title || "Notification",
-      message,
-      link,
-      relatedTo,
-      workspace,
-      project,
-    };
-
-    const notification = await createNotification(notificationData);
-
-    console.log(`✅ Notification created with ID: ${notification._id}`);
-
-    res.status(201).json({
-      success: true,
-      data: notification,
-    });
-  } catch (error) {
-    console.error("❌ Error creating notification:", error.message);
-    res.status(500).json({ error: "Failed to create notification" });
-  }
-};
-
-/**
  * Delete notification
  * DELETE /api/notifications/:id
  */
@@ -186,19 +126,14 @@ export const deleteNotification = async (req, res) => {
     const { id } = req.params;
     const userId = req.auth._id;
 
-    console.log(`\n🗑️ Deleting notification: ${id}`);
-
     // Verify notification belongs to user
     const notification = await Notification.findOne({ _id: id, recipient: userId });
 
     if (!notification) {
-      console.log(`⚠️ Notification not found or unauthorized`);
       return res.status(404).json({ error: "Notification not found" });
     }
 
     await Notification.findByIdAndDelete(id);
-
-    console.log(`✅ Notification deleted successfully`);
 
     res.json({
       success: true,
@@ -217,8 +152,6 @@ export const deleteNotification = async (req, res) => {
 export const getNotificationSettings = async (req, res) => {
   try {
     const userId = req.auth._id;
-
-    console.log(`\n⚙️ Getting notification settings for user: ${userId}`);
 
     const User = (await import("../models/user.js")).default;
     const user = await User.findById(userId).select("notificationSettings");
@@ -259,8 +192,6 @@ export const getNotificationSettings = async (req, res) => {
 
     const settings = user.notificationSettings || defaultSettings;
 
-    console.log(`✅ Notification settings retrieved`);
-
     res.json({
       success: true,
       data: settings,
@@ -280,8 +211,6 @@ export const updateNotificationSettings = async (req, res) => {
     const userId = req.auth._id;
     const { email, push, inApp } = req.body;
 
-    console.log(`\n⚙️ Updating notification settings for user: ${userId}`);
-
     const User = (await import("../models/user.js")).default;
     const user = await User.findById(userId);
 
@@ -298,8 +227,6 @@ export const updateNotificationSettings = async (req, res) => {
 
     await user.save();
 
-    console.log(`✅ Notification settings updated successfully`);
-
     res.json({
       success: true,
       data: user.notificationSettings,
@@ -311,14 +238,11 @@ export const updateNotificationSettings = async (req, res) => {
   }
 };
 
-console.log("✅ Notification controller initialized");
-
 export default {
   getUserNotifications,
   markAsRead,
   markAllAsRead,
   getUnreadCount,
-  createNotificationHandler,
   deleteNotification,
   getNotificationSettings,
   updateNotificationSettings,

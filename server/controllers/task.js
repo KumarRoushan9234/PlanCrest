@@ -1,31 +1,62 @@
+import { attachmentFields, deleteFileIfUnused } from "../utils/storage.js";
+import { canOpenFile } from "../utils/fileAccess.js";
 import Task from "../models/task.js";
 import ActivityLog from "../models/activityLog.js";
 import { isScopeAdmin } from "../middlewares/resourceAccess.js";
 import { createTaskRecord, findDefaultColumn } from "../utils/taskFactory.js";
 import { withTaskExtras } from "../utils/taskQueries.js";
+import { TASK_STATUSES, applyStatus, blockedResponse } from "../utils/taskStatus.js";
+import { assignPerson, notifyComment } from "../utils/taskPeople.js";
+import { HttpError } from "../utils/workspaceAccess.js";
 import TaskAssignment from "../models/taskAssignment.js";
 import Subtask from "../models/subtask.js";
 import Label from "../models/label.js";
-import ChatThread from "../models/chatThread.js";
-import Project from "../models/project.js";
 import Column from "../models/column.js";
-import Workspace from "../models/workspace.js";
-import User from "../models/user.js";
 import Comment from "../models/comment.js";
 import Attachment from "../models/attachment.js";
-import { sendSimpleEmail } from "../utils/mailService.js";
-import { sendTaskAssignedEmail, sendTaskCompletedEmail } from "../utils/emailTemplates.js";
-import { notifyTaskAssignees } from "../utils/notificationHelpers.js";
+import { createTaskNotification } from "../utils/notificationHelpers.js";
 import { updateLastSelectedTask } from "../utils/lastSelected.js";
-import { logActivity, logTaskActivity } from "../utils/activityLogger.js";
+import { logTaskActivity } from "../utils/activityLogger.js";
 import { runAutomations, spawnRecurrence } from "../utils/automationEngine.js";
 
-const STATUS_TO_COLUMN_TYPE = {
-  backlog: "backlog",
-  todo: "todo",
-  in_progress: "in_progress",
-  in_review: "review",
-  done: "done",
+const PRIORITIES = ["low", "medium", "high"];
+
+const fail = (res, error, fallback) => {
+  if (error instanceof HttpError) return res.status(error.status).json({ error: error.message });
+  if (error.name === "ValidationError" || error.name === "CastError") return res.status(400).json({ error: "Some of those values aren't valid" });
+  console.error(fallback, error);
+  return res.status(500).json({ error: fallback });
+};
+
+/** Columns and labels are chosen by ID, so check they belong to the task's project. */
+const assertInProject = async (Model, ids, projectId, name) => {
+  const found = await Model.countDocuments({ _id: { $in: ids }, project: projectId });
+  if (found !== new Set(ids.map(String)).size) throw new HttpError(400, `${name} not found in this project`);
+};
+
+/** Follow-up work after the response is decided. Runs in order because each step saves the task. */
+const afterTaskChange = async (task, events, userId) => {
+  for (const event of events) await runAutomations(task._id, event, userId);
+  if (events.some((event) => event.type === "status_changed" && event.value === "done")) await spawnRecurrence(task._id, userId);
+};
+
+const notifyStatusChange = async ({ task, status, userId, project }) => {
+  const assignments = await TaskAssignment.find({ task: task._id, status: "active" }).select("user").lean();
+  await Promise.all(
+    assignments
+      .filter((a) => String(a.user) !== String(userId))
+      .map((a) =>
+        createTaskNotification({
+          task,
+          recipient: a.user,
+          sender: userId,
+          type: status === "done" ? "task_completed" : "task_updated",
+          workspace: project.workspace?._id ?? project.workspace,
+          project: project._id,
+          title: `${task.title} moved to ${status.replace("_", " ")}`,
+        })
+      )
+  ).catch((error) => console.error("Couldn't notify assignees:", error.message));
 };
 
 /**
@@ -41,6 +72,8 @@ export const createTask = async (req, res) => {
       priority,
       status,
       dueDate,
+      startDate,
+      estimatedTime,
       assignees,
       labels,
     } = req.body;
@@ -52,6 +85,8 @@ export const createTask = async (req, res) => {
     if (!title?.trim()) {
       return res.status(400).json({ error: "Title is required" });
     }
+
+    if (labels?.length) await assertInProject(Label, labels, projectId, "Label");
 
     // Use the requested column, or the project board's "To Do" column by default
     const column = columnId ? await Column.findById(columnId) : await findDefaultColumn(projectId);
@@ -68,52 +103,15 @@ export const createTask = async (req, res) => {
       priority,
       status,
       dueDate,
+      startDate,
+      estimatedTime,
       labels,
       boardId,
     });
     logTaskActivity({ task, actorId: userId, action: "created" });
 
-    // Add assignees if provided
-    if (assignees && assignees.length > 0) {
-      const assignmentPromises = assignees.map(assigneeId =>
-        new TaskAssignment({
-          task: task._id,
-          user: assigneeId,
-          project: projectId,
-          assignedBy: userId,
-          role: "assignee",
-        }).save()
-      );
-
-      await Promise.all(assignmentPromises);
-      // Send emails to assignees (non-blocking)
-      try {
-        const [projectDoc, creatorUser, workspaceDoc] = await Promise.all([
-          Project.findById(projectId),
-          User.findById(userId),
-          Workspace.findById((await Project.findById(projectId)).workspace),
-        ]);
-
-        const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
-        const taskUrl = `${clientUrl}/projects/${projectDoc?._id}/tasks/${task._id}`;
-
-        for (const assigneeId of assignees) {
-          const assigneeUser = await User.findById(assigneeId);
-          if (!assigneeUser?.email) continue;
-
-          sendTaskAssignedEmail({
-            task,
-            project: projectDoc,
-            workspace: workspaceDoc,
-            assignedBy: creatorUser,
-            assignee: assigneeUser,
-          }).catch((e) => {
-            console.error("⚠️ Failed to send task created/assigned email:", e.message);
-          });
-        }
-      } catch (emailErr) {
-        console.error("⚠️ Error preparing task assignment emails:", emailErr.message);
-      }
+    for (const assigneeId of new Set(assignees || [])) {
+      await assignPerson({ task, assigneeId, actorId: userId });
     }
 
     // Update user's last selected task
@@ -121,7 +119,7 @@ export const createTask = async (req, res) => {
       id: task._id,
       title: task.title,
       projectId: projectId,
-      workspaceId: project.workspace,
+      workspaceId: project.workspace._id ?? project.workspace,
     });
 
     // Populate task data for response
@@ -137,8 +135,7 @@ export const createTask = async (req, res) => {
       data: task,
     });
   } catch (error) {
-    console.error("Error creating task:", error);
-    res.status(500).json({ error: "Failed to create task" });
+    fail(res, error, "Failed to create task");
   }
 };
 
@@ -194,7 +191,7 @@ export const getTask = async (req, res) => {
     const { taskId } = req.params;
 
     const task = await Task.findById(taskId)
-      .populate("project", "name key")
+      .populate("project", "name key workspace")
       .populate("board", "name")
       .populate("column", "name color")
       .populate("createdBy", "name email avatar")
@@ -268,37 +265,32 @@ export const updateTask = async (req, res) => {
       return res.status(404).json({ error: "Task not found" });
     }
 
-    // Store task for permission check
-    req.task = task;
-    const priorBefore = { priority: task.priority, status: task.status };
+    if (priority && !PRIORITIES.includes(priority)) return res.status(400).json({ error: "Priority must be low, medium or high" });
+    if (status && !TASK_STATUSES.includes(status)) return res.status(400).json({ error: "Invalid status" });
+    if (column) await assertInProject(Column, [column], task.project, "Column");
+    if (labels?.length) await assertInProject(Label, labels, task.project, "Label");
 
-    // Update fields
+    const events = [];
+    if (priority && priority !== task.priority) events.push({ type: "priority_changed", value: priority });
+    if (status && status !== task.status) events.push({ type: "status_changed", value: status });
+
+    if (status) {
+      const blockers = await applyStatus(task, status, { force: req.body.force === true });
+      if (blockers.length) return res.status(409).json(blockedResponse(blockers));
+    }
     if (title) task.title = title;
     if (description !== undefined) task.description = description;
     if (column) task.column = column;
-    if (priority) {
-      if (!["low", "medium", "high"].includes(priority)) return res.status(400).json({ error: "Priority must be low, medium or high" });
-      task.priority = priority;
-    }
-    if (status) {
-      if (!["backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled"].includes(status)) {
-        return res.status(400).json({ error: "Invalid status" });
-      }
-      task.status = status;
-    }
+    if (priority) task.priority = priority;
     if (dueDate !== undefined) task.dueDate = dueDate;
     if (startDate !== undefined) task.startDate = startDate;
-    if (estimatedTime) task.estimatedTime = estimatedTime;
+    if (estimatedTime !== undefined) task.estimatedTime = estimatedTime ?? undefined;
     if (labels) task.labels = labels;
-
-    const priorityChanged = priority && priority !== priorBefore.priority;
-    const statusChanged = status && status !== priorBefore.status;
     task.lastEditedBy = userId;
     await task.save();
-    if (priorityChanged) runAutomations(task._id, { type: "priority_changed", value: priority }, userId);
-    if (statusChanged) {
-      runAutomations(task._id, { type: "status_changed", value: status }, userId);
-      if (status === "done") spawnRecurrence(task._id, userId);
+    afterTaskChange(task, events, userId);
+    if (status && events.some((event) => event.type === "status_changed")) {
+      notifyStatusChange({ task, status, userId, project: req.project });
     }
 
     await task.populate([
@@ -314,8 +306,7 @@ export const updateTask = async (req, res) => {
       data: task,
     });
   } catch (error) {
-    console.error("Error updating task:", error);
-    res.status(500).json({ error: "Failed to update task" });
+    fail(res, error, "Failed to update task");
   }
 };
 
@@ -333,8 +324,11 @@ export const updateTaskPosition = async (req, res) => {
     }
 
     if (position !== undefined) task.position = position;
-    if (columnId) task.column = columnId;
-    
+    if (columnId) {
+      await assertInProject(Column, [columnId], task.project, "Column");
+      task.column = columnId;
+    }
+
     await task.save();
 
     res.json({
@@ -343,8 +337,7 @@ export const updateTaskPosition = async (req, res) => {
       data: { position, column: columnId },
     });
   } catch (error) {
-    console.error("Error updating task position:", error);
-    res.status(500).json({ error: "Failed to update task position" });
+    fail(res, error, "Failed to update task position");
   }
 };
 
@@ -411,53 +404,7 @@ export const assignTask = async (req, res) => {
       return res.status(404).json({ error: "Task not found" });
     }
 
-    // Check if already assigned with this role
-    const existingAssignment = await TaskAssignment.findOne({
-      task: taskId,
-      user: assigneeId,
-      role: role || "assignee",
-      status: "active",
-    });
-
-    if (existingAssignment) {
-      return res.status(400).json({ error: "User already assigned to this task with this role" });
-    }
-
-    const assignment = new TaskAssignment({
-      task: taskId,
-      user: assigneeId,
-      project: task.project,
-      assignedBy: userId,
-      role: role || "assignee",
-    });
-
-    await assignment.save();
-    await assignment.populate("user", "name email avatar");
-
-    // Send email notification to assigned user
-    console.log(`\n📧 Sending task assigned email`);
-    try {
-      const [project, assignedBy, assignedUser, workspace] = await Promise.all([
-        Project.findById(task.project).populate("workspace"),
-        User.findById(userId),
-        User.findById(assigneeId),
-        Workspace.findById((await Project.findById(task.project)).workspace),
-      ]);
-
-      if (project && assignedBy && assignedUser && workspace) {
-        await sendTaskAssignedEmail({
-          task,
-          project,
-          workspace,
-          assignedBy,
-          assignee: assignedUser,
-        });
-        console.log(`✅ Task assigned email sent to ${assignedUser.email}`);
-      }
-    } catch (emailError) {
-      console.error(`⚠️ Failed to send task assigned email:`, emailError.message);
-      // Don't fail the request if email fails
-    }
+    const assignment = await assignPerson({ task, assigneeId, actorId: userId, role });
 
     logTaskActivity({ task, actorId: userId, action: "assigned", metadata: { assignee: assignment.user?.name } });
     runAutomations(task._id, { type: "task_assigned" }, userId);
@@ -467,8 +414,7 @@ export const assignTask = async (req, res) => {
       data: assignment,
     });
   } catch (error) {
-    console.error("Error assigning task:", error);
-    res.status(500).json({ error: "Failed to assign task" });
+    fail(res, error, "Failed to assign task");
   }
 };
 
@@ -769,14 +715,13 @@ export const deleteLabel = async (req, res) => {
   }
 };
 
-
 /**
  * Create a comment on a task
  */
 export async function createTaskComment(req, res) {
   try {
     const { taskId } = req.params;
-    const { content, mentions } = req.body;
+    const { content } = req.body;
     const userId = req.auth._id;
 
     if (!content || !content.trim()) {
@@ -797,7 +742,7 @@ export async function createTaskComment(req, res) {
       project: task.project._id,
       author: userId,
       authorModel: "User",
-      mentions: mentions || [],
+      mentions: await notifyComment({ task, project: task.project, content: content.trim(), actorId: userId }),
     });
 
     await comment.save();
@@ -917,32 +862,23 @@ export async function deleteTaskComment(req, res) {
 export async function createTaskAttachment(req, res) {
   try {
     const { taskId } = req.params;
-    const { filename, originalName, mimeType, size, url, thumbnailUrl } = req.body;
     const userId = req.auth._id;
-
-    if (!filename || !originalName || !mimeType || !size || !url) {
-      return res.status(400).json({ error: "Missing required attachment fields" });
-    }
+    const fields = await attachmentFields(req.body, (file) => canOpenFile(file, userId));
+    if (!fields) return res.status(400).json({ error: "Attach an uploaded file or an https link" });
 
     const task = await Task.findById(taskId).populate("project");
     if (!task) {
       return res.status(404).json({ error: "Task not found" });
     }
 
-    const project = await Project.findById(task.project._id);
     const attachment = new Attachment({
-      filename,
-      originalName,
-      mimeType,
-      size,
-      url,
-      thumbnailUrl,
+      ...fields,
       attachedTo: {
         model: "Task",
         id: taskId,
       },
       project: task.project._id,
-      workspace: project.workspace,
+      workspace: task.project.workspace,
       uploadedBy: userId,
     });
 
@@ -1007,6 +943,7 @@ export async function deleteTaskAttachment(req, res) {
     attachment.isDeleted = true;
     attachment.deletedAt = new Date();
     await attachment.save();
+    await deleteFileIfUnused(attachment.url);
 
     res.json({
       success: true,
@@ -1019,193 +956,38 @@ export async function deleteTaskAttachment(req, res) {
 }
 
 /**
- * Upload a file attachment (for future implementation with multer)
- * This function will be used when multer is installed and configured
- */
-export async function uploadTaskAttachment(req, res) {
-  try {
-    const { taskId } = req.params;
-    const userId = req.auth._id;
-    const file = req.file;
-
-    if (!file) {
-      return res.status(400).json({ error: "No file uploaded" });
-    }
-
-    const task = await Task.findById(taskId).populate("project");
-    if (!task) {
-      return res.status(404).json({ error: "Task not found" });
-    }
-
-    const project = await Project.findById(task.project._id);
-    
-    // Create attachment record
-    const attachment = new Attachment({
-      filename: file.filename,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      size: file.size,
-      url: `/uploads/${file.filename}`, // Adjust based on your file serving setup
-      attachedTo: {
-        model: "Task",
-        id: taskId,
-      },
-      project: task.project._id,
-      workspace: project.workspace,
-      uploadedBy: userId,
-    });
-
-    await attachment.save();
-    await attachment.populate("uploadedBy", "name email avatar");
-
-    res.status(201).json({
-      success: true,
-      message: "File uploaded successfully",
-      data: attachment,
-    });
-  } catch (error) {
-    console.error("Error uploading file:", error);
-    res.status(500).json({ error: "Failed to upload file" });
-  }
-}
-
-/**
  * Update task status (for drag-and-drop)
  * PUT /api/tasks/:taskId/status
  */
 export const updateTaskStatus = async (req, res) => {
   try {
-    const { taskId } = req.params;
-    const { status, columnId } = req.body;
+    const { status, force } = req.body;
     const userId = req.auth._id;
-    const VALID_STATUSES = ["backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled"];
-    if (!VALID_STATUSES.includes(status)) {
-      return res.status(400).json({ error: `Status must be one of: ${VALID_STATUSES.join(", ")}` });
+    if (!TASK_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `Status must be one of: ${TASK_STATUSES.join(", ")}` });
     }
 
-    console.log(`\n📋 Updating task status: ${taskId} to ${status}`);
-
-    // Find the task
-    const task = await Task.findById(taskId)
-      .populate('project', 'name workspace')
-      .populate('createdBy', 'name email');
-
-    if (!task) {
-      return res.status(404).json({ error: "Task not found" });
-    }
-
-    // Access was already verified by requireTaskAccess / canEditTask
-    const project = await Project.findById(task.project._id);
-    if (!project) {
-      return res.status(404).json({ error: "Project not found" });
-    }
-
-    // A task can't be finished while tasks it is waiting on are still open
-    if (status === 'done' && task.status !== 'done' && !req.body.force && task.blockedBy?.length) {
-      const open = await Task.find({ _id: { $in: task.blockedBy }, status: { $nin: ['done', 'cancelled'] } }).select('taskKey title').lean();
-      if (open.length) {
-        return res.status(409).json({
-          error: `Waiting on ${open.map((t) => t.taskKey).join(', ')} before this can be completed.`,
-          code: 'BLOCKED_BY_DEPENDENCY',
-          blockedBy: open,
-        });
-      }
-    }
-
-    // Update task status
-    const oldStatus = task.status;
-    task.status = status;
-    // Don't update column if columnId is a status string (like "in_progress")
-    // Only update if it's a valid ObjectId
-    if (columnId && columnId.length === 24 && /^[0-9a-fA-F]{24}$/.test(columnId)) {
-      task.column = columnId;
-    } else if (status !== oldStatus && STATUS_TO_COLUMN_TYPE[status]) {
-      // Keep the board in sync: move the card to the matching column of its board
-      const target = await Column.findOne({ board: task.board, type: STATUS_TO_COLUMN_TYPE[status] });
-      if (target) task.column = target._id;
-    }
-
-    // Set completion date if status is done
-    if (status === 'done') {
-      task.completedAt = new Date();
-    } else if (oldStatus === 'done') {
-      // If moving from done back to active, clear completion date
-      task.completedAt = null;
-    }
-
+    const task = await Task.findById(req.params.taskId);
+    const previous = task.status;
+    const blockers = await applyStatus(task, status, { force });
+    if (blockers.length) return res.status(409).json(blockedResponse(blockers));
     await task.save();
 
-    // Log activity
-    try {
-      await logActivity({
-        workspace: project.workspace,
-        project: project._id,
-        targetName: task.title,
-        actor: userId,
-        actorModel: 'User',
-        target: taskId,
-        targetType: 'Task',
-        action: oldStatus !== status && status === 'done' ? 'completed' : 'moved',
-        changes: {
-          status: { from: oldStatus, to: status }
-        },
-        metadata: {
-          taskTitle: task.title,
-          projectName: project.name
-        }
+    if (previous !== status) {
+      await logTaskActivity({
+        task,
+        actorId: userId,
+        action: status === "done" ? "completed" : "moved",
+        changes: { status: { from: previous, to: status } },
       });
-    } catch (activityError) {
-      console.log('Activity logging failed:', activityError.message);
+      notifyStatusChange({ task, status, userId, project: req.project });
+      afterTaskChange(task, [{ type: "status_changed", value: status }], userId);
     }
-
-    // Send notifications to assignees if status changed significantly
-    if (oldStatus !== status) {
-      try {
-        const assignments = await TaskAssignment.find({ task: taskId })
-          .populate('user', 'name email');
-        
-        for (const assignment of assignments) {
-          if (assignment.user._id.toString() !== userId.toString()) {
-            // Send notification to other assignees
-            const Notification = (await import('../models/notification.js')).default;
-            await Notification.create({
-              recipient: assignment.user._id,
-              recipientModel: 'User',
-              sender: userId,
-              senderModel: 'User',
-              type: 'task_updated',
-              title: `Task status updated`,
-              message: `"${task.title}" status changed from ${oldStatus} to ${status}`,
-              workspace: project.workspace,
-              project: task.project._id,
-              relatedTo: {
-                model: 'Task',
-                id: taskId
-              }
-            });
-          }
-        }
-      } catch (notificationError) {
-        console.log('Notification sending failed:', notificationError.message);
-      }
-    }
-
-    console.log(`✅ Task status updated successfully`);
-    if (oldStatus !== status) {
-      runAutomations(task._id, { type: 'status_changed', value: status }, userId);
-      if (status === 'done') spawnRecurrence(task._id, userId);
-    }
-
-    res.json({
-      success: true,
-      data: task,
-      message: `Task status updated to ${status}`
-    });
+    res.json({ success: true, data: task, message: `Task status updated to ${status}` });
   } catch (error) {
-    console.error("Error updating task status:", error);
-    res.status(500).json({ error: "Failed to update task status" });
+    fail(res, error, "Failed to update task status");
   }
-}
+};
 
 export default {
   createTask,
@@ -1234,6 +1016,5 @@ export default {
   createTaskAttachment,
   getTaskAttachments,
   deleteTaskAttachment,
-  uploadTaskAttachment,
 };
 

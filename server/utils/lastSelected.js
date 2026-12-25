@@ -22,7 +22,7 @@ export const updateLastSelectedWorkspace = async (userId, workspaceData) => {
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     return user;
@@ -54,7 +54,7 @@ export const updateLastSelectedProject = async (userId, projectData) => {
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     return user;
@@ -87,7 +87,7 @@ export const updateLastSelectedTask = async (userId, taskData) => {
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     return user;
@@ -119,7 +119,7 @@ export const updateLastSelectedBoard = async (userId, boardData) => {
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     return user;
@@ -152,7 +152,7 @@ export const updateLastSelectedColumn = async (userId, columnData) => {
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     return user;
@@ -184,7 +184,7 @@ export const updateLastSelectedChannel = async (userId, channelData) => {
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     return user;
@@ -238,7 +238,7 @@ export const clearLastSelected = async (userId, type = "all") => {
       };
     }
 
-    const user = await User.findByIdAndUpdate(userId, updateQuery, { new: true });
+    const user = await User.findByIdAndUpdate(userId, updateQuery, { returnDocument: "after" });
     return user;
   } catch (error) {
     console.error("Error clearing last selected items:", error);

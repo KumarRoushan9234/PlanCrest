@@ -29,8 +29,6 @@ Thumbs.db
 .claude/
 .mongodb-binaries/
 
-.github/
-
 # Optional JSON settings file (see server/config.example.json)
 config.local.json
 
@@ -41,3 +39,8 @@ AGENTS.md
 
 # Temporary history-cleaning clone (move or delete when done)
 plancrest-clean/
+
+# Generated secrets and uploaded files
+server/data/
+server/public/
+*.gz

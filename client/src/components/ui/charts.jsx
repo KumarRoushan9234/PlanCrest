@@ -81,7 +81,7 @@ export function StackedBars({ data, series, height = 190, emptyText = "No data i
             })}
           </svg>
         )}
-        {empty && w > 0 && <div style={{ position: "absolute", inset: `0 0 ${pad.b}px ${pad.l}px`, display: "grid", placeItems: "center", fontSize: 12.5, color: "var(--dim)" }}>{emptyText}</div>}
+        {empty && w > 0 && <div style={{ position: "absolute", inset: `0 0 ${pad.b}px ${pad.l}px`, display: "grid", placeItems: "center", fontSize: 12, color: "var(--dim)" }}>{emptyText}</div>}
         {hover != null && data[hover] && (
           <div className="pc-tip" style={{ left: Math.min(Math.max(0, w - 140), Math.max(0, pad.l + hover * slot + slot / 2 - 68)) }}>
             <span>{data[hover].tooltipLabel ?? data[hover].label}</span>
@@ -119,8 +119,8 @@ export function Donut({ segments, size = 132, thickness = 14, centerLabel, cente
       </svg>
       <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", textAlign: "center" }}>
         <div>
-          <div style={{ fontSize: 22, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.1 }}>{centerLabel}</div>
-          {centerSub && <div style={{ fontSize: 11.5, color: "var(--dim)" }}>{centerSub}</div>}
+          <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: "-0.02em", lineHeight: 1.1 }}>{centerLabel}</div>
+          {centerSub && <div style={{ fontSize: 12, color: "var(--dim)" }}>{centerSub}</div>}
         </div>
       </div>
     </div>
@@ -133,7 +133,7 @@ export function BarRows({ rows, max }) {
   return (
     <div style={{ display: "grid", gap: 10 }}>
       {rows.map((r) => (
-        <div key={r.label} style={{ display: "grid", gridTemplateColumns: "110px minmax(0,1fr) 40px", alignItems: "center", gap: 10, fontSize: 12.5 }}>
+        <div key={r.label} style={{ display: "grid", gridTemplateColumns: "110px minmax(0,1fr) 40px", alignItems: "center", gap: 10, fontSize: 12 }}>
           <span style={{ color: "var(--sub)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.label}</span>
           <div className="pc-progress" style={{ height: 6 }}>
             <i style={{ width: `${(r.value / peak) * 100}%`, background: r.color ?? "#3987e5" }} />

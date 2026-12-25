@@ -1,22 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { Check, Plus, Target, Trash2 } from "lucide-react";
+import ColorPicker from "../components/project/ColorPicker";
+import { PROJECT_COLORS } from "../components/project/projectLook";
+import SectionTabs from "../components/shell/SectionTabs";
+import { PROJECT_TABS } from "../components/shell/navConfig";
 import Layout from "../components/common-afterauth/Layout";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { productivityService } from "../services/productivityService";
 import { taskService } from "../services";
-import { Avatar, Badge, Button, Card, CardHead, EmptyState, Field, Modal, PageHead, Progress, Skeleton, formatDate } from "../components/ui";
+import { Avatar, Badge, Button, Card, CardHead, EmptyState, Field, Modal, PageHead, Progress, Skeleton, confirm, formatDate } from "../components/ui";
 
-const COLORS = ["#4d8dff", "#7c5ce0", "#3fb97f", "#e8a93a", "#e5675f", "#2dd4bf"];
+const COLORS = PROJECT_COLORS.map((c) => c.value);
 const blankTarget = () => ({ name: "", type: "number", current: 0, target: 100, unit: "" });
 
 function GoalModal({ open, onClose, goal, workspaceId, onSaved }) {
   const [form, setForm] = useState({ name: "", description: "", dueDate: "", color: COLORS[0], targets: [blankTarget()] });
   const [tasks, setTasks] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!open) return;
+    setError("");
     setForm(
       goal
         ? { name: goal.name, description: goal.description || "", dueDate: goal.dueDate ? goal.dueDate.slice(0, 10) : "", color: goal.color || COLORS[0], targets: goal.targets.map(({ name, type, current, target, unit, task, done }) => ({ name, type, current, target, unit, task, done })) }
@@ -27,9 +33,8 @@ function GoalModal({ open, onClose, goal, workspaceId, onSaved }) {
 
   const setTarget = (i, patch) => setForm((f) => ({ ...f, targets: f.targets.map((t, j) => (j === i ? { ...t, ...patch } : t)) }));
 
-  const save = async (e) => {
-    e.preventDefault();
-    if (!form.name.trim()) return toast.error("Give the goal a name");
+  const save = async () => {
+    if (!form.name.trim()) return setError("Give the goal a name");
     setBusy(true);
     try {
       const body = { ...form, dueDate: form.dueDate || null, targets: form.targets.filter((t) => t.name.trim()) };
@@ -38,24 +43,19 @@ function GoalModal({ open, onClose, goal, workspaceId, onSaved }) {
       onSaved();
       onClose();
     } catch (err) {
-      toast.error(err?.error || "Couldn't save the goal");
+      setError(err?.error || "Couldn't save the goal");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={goal ? "Edit goal" : "New goal"} size="wide" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={save}>{goal ? "Save" : "Create goal"}</Button></>}>
-      <form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-        <Field label="Name"><input className="pc-input lg" autoFocus value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Launch v2" maxLength={150} /></Field>
+    <Modal open={open} onClose={onClose} title={goal ? "Edit goal" : "New goal"} size="wide" onSubmit={save} footer={<><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" loading={busy}>{goal ? "Save" : "Create goal"}</Button></>}>
+        <Field label="Name" error={error}><input className="pc-input" autoFocus value={form.name} onChange={(e) => { setError(""); setForm((f) => ({ ...f, name: e.target.value })); }} maxLength={150} /></Field>
         <Field label="Description"><textarea className="pc-textarea" value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} /></Field>
         <div className="pc-grid pc-cols-2">
           <Field label="Due date"><input type="date" className="pc-input" value={form.dueDate} onChange={(e) => setForm((f) => ({ ...f, dueDate: e.target.value }))} /></Field>
-          <Field label="Colour">
-            <div style={{ display: "flex", gap: 6 }}>
-              {COLORS.map((c) => <button type="button" key={c} onClick={() => setForm((f) => ({ ...f, color: c }))} aria-label={c} style={{ width: 24, height: 24, borderRadius: "50%", background: c, border: form.color === c ? "2px solid var(--text)" : "2px solid transparent", cursor: "pointer" }} />)}
-            </div>
-          </Field>
+          <Field label="Colour"><ColorPicker value={form.color} onChange={(color) => setForm((f) => ({ ...f, color }))} /></Field>
         </div>
         <div>
           <div className="pc-label" style={{ marginBottom: 8 }}>Targets</div>
@@ -86,11 +86,9 @@ function GoalModal({ open, onClose, goal, workspaceId, onSaved }) {
                 <button type="button" className="pc-btn ghost icon sm" onClick={() => setForm((f) => ({ ...f, targets: f.targets.filter((_, j) => j !== i) }))} aria-label="Remove target"><Trash2 size={13} /></button>
               </div>
             ))}
-            <div><Button size="sm" icon={Plus} onClick={() => setForm((f) => ({ ...f, targets: [...f.targets, blankTarget()] }))}>Add target</Button></div>
+            <div><Button type="button" size="sm" icon={Plus} onClick={() => setForm((f) => ({ ...f, targets: [...f.targets, blankTarget()] }))}>Add target</Button></div>
           </div>
         </div>
-        <button type="submit" hidden />
-      </form>
     </Modal>
   );
 }
@@ -110,7 +108,7 @@ export default function GoalsPage() {
   }, [load]);
 
   const remove = async (goal) => {
-    if (!window.confirm(`Delete “${goal.name}”?`)) return;
+    if (!(await confirm({ title: `Delete “${goal.name}”?` }))) return;
     try {
       await productivityService.deleteGoal(workspaceId, goal._id);
       load();
@@ -136,11 +134,12 @@ export default function GoalsPage() {
         <PageHead title="Goals">
           <Button variant="primary" icon={Plus} onClick={() => setModal({ open: true, goal: null })}>New goal</Button>
         </PageHead>
+        <SectionTabs tabs={PROJECT_TABS} label="Projects" />
 
         {goals === null ? (
           <Skeleton h={200} />
         ) : goals.length === 0 ? (
-          <Card><EmptyState icon={Target} title="No goals yet" action={<Button variant="primary" icon={Plus} onClick={() => setModal({ open: true, goal: null })}>Create a goal</Button>}>Set a goal, add targets, and watch progress roll up as work gets done.</EmptyState></Card>
+          <Card><EmptyState icon={Target} title="No goals yet" action={<Button variant="primary" icon={Plus} onClick={() => setModal({ open: true, goal: null })}>Create a goal</Button>}></EmptyState></Card>
         ) : (
           <div className="pc-grid pc-cols-2">
             {goals.map((goal) => (
@@ -151,7 +150,7 @@ export default function GoalsPage() {
                   <button className="pc-btn ghost icon sm" onClick={() => remove(goal)} aria-label={`Delete ${goal.name}`}><Trash2 size={13} /></button>
                 </CardHead>
                 <Progress value={goal.progress} />
-                {goal.description && <p className="pc-muted" style={{ margin: "10px 0 0", fontSize: 12.5 }}>{goal.description}</p>}
+                {goal.description && <p className="pc-muted" style={{ margin: "10px 0 0", fontSize: 12 }}>{goal.description}</p>}
                 <ul className="pc-list" style={{ margin: "10px -8px 0" }}>
                   {goal.targets.map((t, i) => (
                     <li key={t._id || i} className="pc-row" style={{ cursor: "default" }}>
@@ -165,7 +164,7 @@ export default function GoalsPage() {
                       </span>
                       {t.type === "number" && <input type="number" className="pc-input" style={{ width: 72, height: 28 }} defaultValue={t.current} aria-label={`${t.name} progress`} onBlur={(e) => Number(e.target.value) !== t.current && bump(goal, i, { current: Number(e.target.value) })} />}
                       {t.type === "boolean" && <button className="pc-btn sm" onClick={() => bump(goal, i, { done: !t.done })} aria-pressed={t.done}><Check size={13} /></button>}
-                      {t.type === "task" && t.ratio === 1 && <Check size={14} style={{ color: "var(--green, #3fb97f)" }} />}
+                      {t.type === "task" && t.ratio === 1 && <Check size={14} style={{ color: "var(--green)" }} />}
                     </li>
                   ))}
                 </ul>

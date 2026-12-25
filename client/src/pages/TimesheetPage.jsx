@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Clock } from "lucide-react";
 import Layout from "../components/common-afterauth/Layout";
-import TeamNav from "../components/shell/TeamNav";
+import SectionTabs from "../components/shell/SectionTabs";
+import { TEAM_TABS } from "../components/shell/navConfig";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { useAuth } from "../contexts/AuthContext";
 import { productivityService, formatDuration } from "../services/productivityService";
-import { maskId } from "../utils/idMasker";
+import { taskPath } from "../utils/links";
 import { Avatar, Card, EmptyState, KpiStrip, PageHead, Seg, Skeleton, formatDate } from "../components/ui";
 
 const RANGES = { week: 7, month: 30, quarter: 90 };
@@ -35,8 +36,7 @@ export default function TimesheetPage() {
   return (
     <Layout>
       <div className="pc-page">
-        <TeamNav />
-        <PageHead title="Timesheet">
+        <PageHead title="Team">
           {canSeeOthers && (
             <select className="pc-select" style={{ width: "auto" }} value={who} onChange={(e) => setWho(e.target.value)} aria-label="Person">
               <option value="me">Me</option>
@@ -46,6 +46,7 @@ export default function TimesheetPage() {
           )}
           <Seg value={range} onChange={setRange} options={[{ value: "week", label: "7 days" }, { value: "month", label: "30 days" }, { value: "quarter", label: "90 days" }]} />
         </PageHead>
+        <SectionTabs tabs={TEAM_TABS} label="Team" />
 
         {data === null ? (
           <Skeleton h={240} />
@@ -66,7 +67,7 @@ export default function TimesheetPage() {
                 <Card>
                   <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 110 }} role="img" aria-label="Time tracked per day">
                     {days.map(([day, seconds]) => (
-                      <div key={day} title={`${day}: ${formatDuration(seconds)}`} style={{ flex: 1, maxWidth: 40, height: `${Math.max(4, (seconds / maxDay) * 100)}%`, background: "var(--blue, #4d8dff)", borderRadius: 3 }} />
+                      <div key={day} title={`${day}: ${formatDuration(seconds)}`} style={{ flex: 1, maxWidth: 40, height: `${Math.max(4, (seconds / maxDay) * 100)}%`, background: "var(--blue)", borderRadius: 3 }} />
                     ))}
                   </div>
                 </Card>
@@ -76,7 +77,7 @@ export default function TimesheetPage() {
                       <li key={e._id} className="pc-row" style={{ cursor: "default" }}>
                         <Avatar user={e.user} size="sm" />
                         <span className="grow">
-                          {e.task ? <Link className="pc-link" to={`/project/${maskId(e.project?._id)}/task/${maskId(e.task._id)}`}><b>{e.task.taskKey}</b> {e.task.title}</Link> : <b>Deleted task</b>}
+                          {e.task ? <Link className="pc-link" to={taskPath(e.task, e.project)}><b>{e.task.taskKey}</b> {e.task.title}</Link> : <b>Deleted task</b>}
                           <small>{e.project?.name} · {e.description || (e.isManual ? "Logged manually" : "Timer")}</small>
                         </span>
                         <small>{formatDate(e.startTime, { month: "short", day: "numeric" })}</small>

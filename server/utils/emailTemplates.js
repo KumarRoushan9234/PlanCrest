@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { sendSimpleEmail } from "./mailService.js";
+import { absoluteUrl, projectPath, taskPath } from "./links.js";
+import { escapeHtml, sendSimpleEmail } from "./mailService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +16,6 @@ const BRAND_NAME = "PlanCrest";
 const readTemplate = (templateName) => {
   try {
     const templatePath = path.join(__dirname, "../templates/emails", `${templateName}.html`);
-    console.log(`📄 Reading email template: ${templateName}`);
     return fs.readFileSync(templatePath, "utf8");
   } catch (error) {
     console.error(`❌ Error reading template ${templateName}:`, error.message);
@@ -27,13 +27,12 @@ const readTemplate = (templateName) => {
  * Replace placeholders in template with actual values
  */
 const replacePlaceholders = (template, data) => {
-  console.log("🔄 Replacing placeholders in template");
   let result = template;
   
   Object.keys(data).forEach((key) => {
-    const value = data[key] || "";
-    const regex = new RegExp(`{{${key}}}`, "g");
-    result = result.replace(regex, value);
+    // Names and titles come from people, so they go in as text, never as markup
+    const value = escapeHtml(data[key] || "");
+    result = result.replaceAll(`{{${key}}}`, () => value);
   });
   
   // Handle conditional sections
@@ -41,7 +40,6 @@ const replacePlaceholders = (template, data) => {
     return data[key] ? content : "";
   });
   
-  console.log("✅ Placeholders replaced successfully");
   return result;
 };
 
@@ -106,11 +104,7 @@ const getTimeRemaining = (dueDate) => {
  */
 export const sendProjectCreatedEmail = async ({ project, workspace, creator, members }) => {
   try {
-    console.log(`\n📧 Sending project created emails for: ${project.name}`);
-    console.log(`📊 Total recipients: ${members.length}`);
-    
     const template = readTemplate("project-created");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailPromises = members.map(async (member) => {
       const emailData = {
@@ -120,14 +114,12 @@ export const sendProjectCreatedEmail = async ({ project, workspace, creator, mem
         projectDescription: project.description || "No description provided",
         createdBy: creator.name,
         workspaceName: workspace.name,
-        projectUrl: `${appUrl}/workspaces/${workspace._id}/projects/${project._id}`,
+        projectUrl: absoluteUrl(projectPath(project)),
         year: new Date().getFullYear(),
       };
       
       const html = replacePlaceholders(template, emailData);
-      
-      console.log(`  ✉️  Sending to: ${member.user?.email || member.email}`);
-      
+
       return sendSimpleEmail({
         to: member.user?.email || member.email,
         subject: `🎉 New Project Created: ${project.name}`,
@@ -136,7 +128,6 @@ export const sendProjectCreatedEmail = async ({ project, workspace, creator, mem
     });
     
     await Promise.all(emailPromises);
-    console.log(`✅ Project created emails sent successfully to ${members.length} members`);
   } catch (error) {
     console.error("❌ Error sending project created emails:", error.message);
     throw error;
@@ -148,12 +139,7 @@ export const sendProjectCreatedEmail = async ({ project, workspace, creator, mem
  */
 export const sendTaskAssignedEmail = async ({ task, project, workspace, assignedBy, assignee }) => {
   try {
-    console.log(`\n📧 Sending task assigned email`);
-    console.log(`📌 Task: ${task.title}`);
-    console.log(`👤 Assignee: ${assignee.name} (${assignee.email})`);
-    
     const template = readTemplate("task-assigned");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailData = {
       assigneeName: assignee.name,
@@ -167,7 +153,7 @@ export const sendTaskAssignedEmail = async ({ task, project, workspace, assigned
       dueDate: task.dueDate ? formatDate(task.dueDate) : null,
       status: task.status,
       workspaceName: workspace.name,
-      taskUrl: `${appUrl}/workspaces/${workspace._id}/projects/${project._id}/tasks/${task._id}`,
+      taskUrl: absoluteUrl(taskPath(project, task)),
       year: new Date().getFullYear(),
     };
     
@@ -179,7 +165,6 @@ export const sendTaskAssignedEmail = async ({ task, project, workspace, assigned
       html,
     });
     
-    console.log(`✅ Task assigned email sent successfully to ${assignee.email}`);
   } catch (error) {
     console.error("❌ Error sending task assigned email:", error.message);
     throw error;
@@ -191,13 +176,7 @@ export const sendTaskAssignedEmail = async ({ task, project, workspace, assigned
  */
 export const sendWorkspaceInvitationEmail = async ({ workspace, invitedBy, inviteeEmail, role, token, expiresIn }) => {
   try {
-    console.log(`\n📧 Sending workspace invitation email`);
-    console.log(`🏢 Workspace: ${workspace.name}`);
-    console.log(`📧 Invitee: ${inviteeEmail}`);
-    console.log(`👤 Role: ${role}`);
-    
     const template = readTemplate("workspace-invitation");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailData = {
       workspaceName: workspace.name,
@@ -205,8 +184,8 @@ export const sendWorkspaceInvitationEmail = async ({ workspace, invitedBy, invit
       invitedBy: invitedBy.name,
       role: role.charAt(0).toUpperCase() + role.slice(1),
       inviteeEmail,
-      acceptUrl: `${appUrl}/invitations/${token}?action=accept`,
-      declineUrl: `${appUrl}/invitations/${token}?action=decline`,
+      acceptUrl: absoluteUrl(`/invite/${token}`),
+      declineUrl: absoluteUrl(`/invite/${token}`),
       expiresIn: expiresIn || 7,
       year: new Date().getFullYear(),
     };
@@ -219,7 +198,6 @@ export const sendWorkspaceInvitationEmail = async ({ workspace, invitedBy, invit
       html,
     });
     
-    console.log(`✅ Workspace invitation sent successfully to ${inviteeEmail}`);
   } catch (error) {
     console.error("❌ Error sending workspace invitation email:", error.message);
     throw error;
@@ -231,12 +209,7 @@ export const sendWorkspaceInvitationEmail = async ({ workspace, invitedBy, invit
  */
 export const sendInvitationAcceptedEmail = async ({ workspace, owner, newMember, role }) => {
   try {
-    console.log(`\n📧 Sending invitation accepted email to workspace owner`);
-    console.log(`👤 Owner: ${owner.name} (${owner.email})`);
-    console.log(`✅ New member: ${newMember.name}`);
-    
     const template = readTemplate("invitation-accepted");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailData = {
       ownerName: owner.name,
@@ -245,7 +218,7 @@ export const sendInvitationAcceptedEmail = async ({ workspace, owner, newMember,
       workspaceName: workspace.name,
       role: role.charAt(0).toUpperCase() + role.slice(1),
       joinedDate: formatDate(new Date()),
-      workspaceUrl: `${appUrl}/workspaces/${workspace._id}`,
+      workspaceUrl: absoluteUrl("/dashboard"),
       year: new Date().getFullYear(),
     };
     
@@ -257,7 +230,6 @@ export const sendInvitationAcceptedEmail = async ({ workspace, owner, newMember,
       html,
     });
     
-    console.log(`✅ Invitation accepted email sent successfully to ${owner.email}`);
   } catch (error) {
     console.error("❌ Error sending invitation accepted email:", error.message);
     throw error;
@@ -269,13 +241,7 @@ export const sendInvitationAcceptedEmail = async ({ workspace, owner, newMember,
  */
 export const sendTaskDeadlineReminder = async ({ task, project, workspace, assignee }) => {
   try {
-    console.log(`\n📧 Sending task deadline reminder`);
-    console.log(`📌 Task: ${task.title}`);
-    console.log(`⏰ Due: ${task.dueDate}`);
-    console.log(`👤 Assignee: ${assignee.name} (${assignee.email})`);
-    
     const template = readTemplate("task-deadline-reminder");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailData = {
       assigneeName: assignee.name,
@@ -288,8 +254,8 @@ export const sendTaskDeadlineReminder = async ({ task, project, workspace, assig
       timeRemaining: getTimeRemaining(task.dueDate),
       status: task.status,
       workspaceName: workspace.name,
-      taskUrl: `${appUrl}/workspaces/${workspace._id}/projects/${project._id}/tasks/${task._id}`,
-      notificationSettingsUrl: `${appUrl}/settings/notifications`,
+      taskUrl: absoluteUrl(taskPath(project, task)),
+      notificationSettingsUrl: absoluteUrl("/profile-settings"),
       year: new Date().getFullYear(),
     };
     
@@ -301,7 +267,6 @@ export const sendTaskDeadlineReminder = async ({ task, project, workspace, assig
       html,
     });
     
-    console.log(`✅ Task deadline reminder sent successfully to ${assignee.email}`);
   } catch (error) {
     console.error("❌ Error sending task deadline reminder:", error.message);
     throw error;
@@ -313,13 +278,7 @@ export const sendTaskDeadlineReminder = async ({ task, project, workspace, assig
  */
 export const sendTaskCompletedEmail = async ({ task, project, workspace, completedBy, recipient }) => {
   try {
-    console.log(`\n📧 Sending task completed email`);
-    console.log(`📌 Task: ${task.title}`);
-    console.log(`✅ Completed by: ${completedBy.name}`);
-    console.log(`👤 Recipient: ${recipient.name} (${recipient.email})`);
-    
     const template = readTemplate("task-completed");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailData = {
       recipientName: recipient.name,
@@ -329,7 +288,7 @@ export const sendTaskCompletedEmail = async ({ task, project, workspace, complet
       projectName: project.name,
       completedDate: formatDate(task.completedAt || new Date()),
       workspaceName: workspace.name,
-      taskUrl: `${appUrl}/workspaces/${workspace._id}/projects/${project._id}/tasks/${task._id}`,
+      taskUrl: absoluteUrl(taskPath(project, task)),
       year: new Date().getFullYear(),
     };
     
@@ -341,7 +300,6 @@ export const sendTaskCompletedEmail = async ({ task, project, workspace, complet
       html,
     });
     
-    console.log(`✅ Task completed email sent successfully to ${recipient.email}`);
   } catch (error) {
     console.error("❌ Error sending task completed email:", error.message);
     throw error;
@@ -353,12 +311,7 @@ export const sendTaskCompletedEmail = async ({ task, project, workspace, complet
  */
 export const sendCalendarEventEmail = async ({ event, workspace, attendee, creator }) => {
   try {
-    console.log(`\n📧 Sending calendar event email`);
-    console.log(`📅 Event: ${event.title}`);
-    console.log(`👤 Attendee: ${attendee.name} (${attendee.email})`);
-    
     const template = readTemplate("calendar-event-created");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const attendeesList = event.attendees
       ?.map((a) => a.user?.name || a.name)
@@ -378,9 +331,9 @@ export const sendCalendarEventEmail = async ({ event, workspace, attendee, creat
       attendees: attendeesList,
       recurring: event.recurring?.enabled,
       recurringPattern: event.recurring?.frequency || "",
-      eventUrl: `${appUrl}/workspaces/${workspace._id}/calendar/events/${event._id}`,
-      calendarUrl: `${appUrl}/workspaces/${workspace._id}/calendar`,
-      notificationSettingsUrl: `${appUrl}/settings/notifications`,
+      eventUrl: absoluteUrl("/calendar"),
+      calendarUrl: absoluteUrl("/calendar"),
+      notificationSettingsUrl: absoluteUrl("/profile-settings"),
       year: new Date().getFullYear(),
     };
     
@@ -392,7 +345,6 @@ export const sendCalendarEventEmail = async ({ event, workspace, attendee, creat
       html,
     });
     
-    console.log(`✅ Calendar event email sent successfully to ${attendee.email}`);
   } catch (error) {
     console.error("❌ Error sending calendar event email:", error.message);
     throw error;
@@ -404,13 +356,8 @@ export const sendCalendarEventEmail = async ({ event, workspace, attendee, creat
  */
 export const sendEventReminderEmail = async ({ event, workspace, attendee }) => {
   try {
-    console.log(`\n📧 Sending event reminder`);
-    console.log(`📅 Event: ${event.title}`);
-    console.log(`👤 Attendee: ${attendee.name} (${attendee.email})`);
-    
     // Use the same template as calendar-event-created for reminders
     const template = readTemplate("calendar-event-created");
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
     
     const emailData = {
       attendeeName: attendee.name,
@@ -423,9 +370,9 @@ export const sendEventReminderEmail = async ({ event, workspace, attendee }) => 
       timezone: event.timezone || "UTC",
       location: event.location || null,
       meetingLink: event.meetingLink || null,
-      eventUrl: `${appUrl}/workspaces/${workspace._id}/calendar/events/${event._id}`,
-      calendarUrl: `${appUrl}/workspaces/${workspace._id}/calendar`,
-      notificationSettingsUrl: `${appUrl}/settings/notifications`,
+      eventUrl: absoluteUrl("/calendar"),
+      calendarUrl: absoluteUrl("/calendar"),
+      notificationSettingsUrl: absoluteUrl("/profile-settings"),
       year: new Date().getFullYear(),
     };
     
@@ -437,7 +384,6 @@ export const sendEventReminderEmail = async ({ event, workspace, attendee }) => 
       html,
     });
     
-    console.log(`✅ Event reminder sent successfully to ${attendee.email}`);
   } catch (error) {
     console.error("❌ Error sending event reminder:", error.message);
     throw error;
@@ -449,14 +395,9 @@ export const sendEventReminderEmail = async ({ event, workspace, attendee }) => 
  */
 export const sendActivityNotification = async ({ activity, user, workspace }) => {
   try {
-    console.log(`\n📧 Sending activity notification`);
-    console.log(`📊 Activity: ${activity.action}`);
-    console.log(`👤 User: ${user.name} (${user.email})`);
-    
     // For now, use a simple text email for activity notifications
     // Can create a dedicated template later
-    const appUrl = process.env.APP_URL || "http://localhost:5173";
-    const activityUrl = `${appUrl}/workspaces/${workspace._id}/activity`;
+    const activityUrl = absoluteUrl("/dashboard/activity");
     
     const html = `
       <div style="font-family: Arial, sans-serif;">
@@ -478,14 +419,11 @@ export const sendActivityNotification = async ({ activity, user, workspace }) =>
       html,
     });
     
-    console.log(`✅ Activity notification sent successfully to ${user.email}`);
   } catch (error) {
     console.error("❌ Error sending activity notification:", error.message);
     throw error;
   }
 };
-
-console.log("✅ Email templates utility initialized");
 
 export default {
   sendProjectCreatedEmail,

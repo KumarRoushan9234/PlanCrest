@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { ListChecks, Plus, Trash2, Zap } from "lucide-react";
 import { productivityService } from "../../services/productivityService";
-import { PRIORITY_META, STATUS_META, Badge, Button, Card, CardHead, EmptyState, Field, Modal } from "../ui";
+import { PRIORITY_META, STATUS_META, Badge, Button, Card, CardHead, EmptyState, Field, Modal, Switch, confirm } from "../ui";
 
 const TRIGGERS = {
   task_created: "A task is created",
@@ -41,31 +41,33 @@ function RuleModal({ open, onClose, projectId, members, onSaved }) {
   const blank = { name: "", trigger: { type: "status_changed", value: "done" }, actions: [{ type: "add_comment", value: "" }] };
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
-    if (open) setForm(blank);
+    if (!open) return;
+    setForm(blank);
+    setError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const setAction = (i, patch) => setForm((f) => ({ ...f, actions: f.actions.map((a, j) => (j === i ? { ...a, ...patch } : a)) }));
 
-  const save = async (e) => {
-    e.preventDefault();
+  const save = async () => {
+    if (!form.name.trim()) return setError("Give it a name");
     setBusy(true);
     try {
       await productivityService.createAutomation(projectId, form);
       onSaved();
       onClose();
     } catch (err) {
-      toast.error(err?.error || "Couldn't save the automation");
+      setError(err?.error || "Couldn't save the automation");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="New automation" size="wide" footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={save} disabled={!form.name.trim()}>Create</Button></>}>
-      <form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-        <Field label="Name"><input className="pc-input" autoFocus value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Close out finished work" maxLength={120} /></Field>
+    <Modal open={open} onClose={onClose} onSubmit={save} title="New automation" size="wide" footer={<><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" loading={busy}>Create</Button></>}>
+        <Field label="Name" error={error}><input className="pc-input" autoFocus value={form.name} onChange={(e) => { setError(""); setForm((f) => ({ ...f, name: e.target.value })); }} maxLength={120} /></Field>
         <Field label="When">
           <div style={{ display: "flex", gap: 8 }}>
             <select className="pc-select" value={form.trigger.type} onChange={(e) => setForm((f) => ({ ...f, trigger: { type: e.target.value, value: "" } }))}>
@@ -87,11 +89,9 @@ function RuleModal({ open, onClose, projectId, members, onSaved }) {
                 {form.actions.length > 1 && <button type="button" className="pc-btn ghost icon sm" onClick={() => setForm((f) => ({ ...f, actions: f.actions.filter((_, j) => j !== i) }))} aria-label="Remove action"><Trash2 size={13} /></button>}
               </div>
             ))}
-            {form.actions.length < 5 && <div><Button size="sm" icon={Plus} onClick={() => setForm((f) => ({ ...f, actions: [...f.actions, { type: "add_tag", value: "" }] }))}>Add action</Button></div>}
+            {form.actions.length < 5 && <div><Button type="button" size="sm" icon={Plus} onClick={() => setForm((f) => ({ ...f, actions: [...f.actions, { type: "add_tag", value: "" }] }))}>Add action</Button></div>}
           </div>
         </div>
-        <button type="submit" hidden />
-      </form>
     </Modal>
   );
 }
@@ -119,18 +119,16 @@ function CustomFieldsEditor({ project, onSaved }) {
       <CardHead icon={ListChecks} title="Custom fields">
         <Button size="sm" icon={Plus} onClick={() => setFields((f) => [...f, { name: "", type: "text", options: [] }])}>Add field</Button>
       </CardHead>
-      {fields.length === 0 ? (
-        <p className="pc-muted" style={{ margin: 0 }}>Add fields like “Client”, “Story points” or “Environment” that appear on every task in this project.</p>
-      ) : (
+      {fields.length > 0 && (
         <div style={{ display: "grid", gap: 8 }}>
           {fields.map((f, i) => (
             <div key={f.key || i} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <input className="pc-input" style={{ flex: 1, minWidth: 140 }} placeholder="Field name" value={f.name} onChange={(e) => update(i, { name: e.target.value })} maxLength={60} />
-              <select className="pc-select" style={{ width: 120 }} value={f.type} onChange={(e) => update(i, { type: e.target.value })}>
+              <input className="pc-input" style={{ flex: 1, minWidth: 140 }} aria-label="Field name" placeholder="Field name" value={f.name} onChange={(e) => update(i, { name: e.target.value })} maxLength={60} />
+              <select className="pc-select" style={{ width: 120 }} aria-label="Field type" value={f.type} onChange={(e) => update(i, { type: e.target.value })}>
                 {["text", "number", "date", "select", "checkbox", "url"].map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
               {f.type === "select" && <input className="pc-input" style={{ flex: 1, minWidth: 160 }} placeholder="Options, comma separated" value={Array.isArray(f.options) ? f.options.join(", ") : f.options} onChange={(e) => update(i, { options: e.target.value })} />}
-              <button className="pc-btn ghost icon sm" onClick={() => setFields((all) => all.filter((_, j) => j !== i))} aria-label="Remove field"><Trash2 size={13} /></button>
+              <button className="pc-btn ghost icon sm" onClick={() => setFields((all) => all.filter((_, j) => j !== i))} type="button" aria-label="Remove field"><Trash2 size={13} /></button>
             </div>
           ))}
           <div><Button variant="primary" loading={busy} onClick={save}>Save fields</Button></div>
@@ -155,7 +153,7 @@ export default function AutomationsTab({ project, members, canManage, onProjectC
     load();
   };
   const remove = async (rule) => {
-    if (!window.confirm(`Delete “${rule.name}”?`)) return;
+    if (!(await confirm({ title: `Delete “${rule.name}”?` }))) return;
     await productivityService.deleteAutomation(project._id, rule._id).catch((e) => toast.error(e?.error || "Couldn't delete the rule"));
     load();
   };
@@ -173,10 +171,10 @@ export default function AutomationsTab({ project, members, canManage, onProjectC
             {(rules || []).map((r) => (
               <li key={r._id} className="pc-row" style={{ cursor: "default" }}>
                 <span className="grow"><b>{r.name}</b><small>{describe(r, members)} · ran {r.runCount} time{r.runCount === 1 ? "" : "s"}</small></span>
-                <Badge tone={r.enabled ? "green" : ""}>{r.enabled ? "On" : "Off"}</Badge>
+                {!canManage && <Badge tone={r.enabled ? "green" : ""}>{r.enabled ? "On" : "Off"}</Badge>}
                 {canManage && (
                   <>
-                    <Button size="sm" onClick={() => toggle(r)}>{r.enabled ? "Turn off" : "Turn on"}</Button>
+                    <Switch checked={r.enabled} onChange={() => toggle(r)} label={r.name} />
                     <button className="pc-btn ghost icon sm" onClick={() => remove(r)} aria-label={`Delete ${r.name}`}><Trash2 size={13} /></button>
                   </>
                 )}

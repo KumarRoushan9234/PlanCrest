@@ -1,302 +1,82 @@
-import { motion } from "framer-motion";
-import React, { useState } from "react";
+import { useMemo, useState } from "react";
+import { Pencil, Pin, PinOff, SquarePlus, Trash2 } from "lucide-react";
+import { useAuth } from "../../../contexts/AuthContext";
 import { formatMessageTime } from "../../../utils/dateFormatter";
 import { formatFullMessage } from "../../../utils/messageFormatter";
-import { Avatar } from "../shared/index";
-import {
-  Smile,
-  MoreVertical,
-  Edit2,
-  Trash2,
-  Pin,
-} from "lucide-react";
-import ReactionPicker from "../modals/ReactionPicker";
-import { useAuth } from "../../../contexts/AuthContext";
 import FilePreviewRenderer from "../../shared/FilePreviewRenderer";
+import { Avatar, Button, cn } from "../../ui";
+import EmojiPicker from "../input/EmojiPicker";
 
-/**
- * Message Item Component
- * Single message display with attachments
- */
-const MessageItem = ({
-  message,
-  isOwn = false,
-  showAvatar = true,
-  onEdit,
-  onDelete,
-  onReact,
-  onPin,
-  editingMessageId,
-  editContent,
-  setEditContent,
-  onSaveEdit,
-  onCancelEdit,
-}) => {
-  const { user: currentUser } = useAuth();
-  const [showReactionPicker, setShowReactionPicker] = useState(false);
-  const [showMenu, setShowMenu] = useState(false);
-  const [reactionPosition, setReactionPosition] = useState({ x: 0, y: 0 });
-  const isEditing = editingMessageId === message._id;
+const EDIT_WINDOW_MS = 5 * 60 * 1000; // the server refuses later edits
 
-  const formattedTime = formatMessageTime(message.createdAt);
-  const formattedContent = message.isDeleted
-    ? "[Message deleted]"
-    : formatFullMessage(
-        message.content || "",
-        message.contentFormat || "plain",
-        message.mentions || [],
-        message.taskMentions || []
-      );
-
-  const handleReactionClick = (e) => {
-    e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    setReactionPosition({ x: rect.left + rect.width / 2, y: rect.top });
-    setShowReactionPicker(true);
+function EditBox({ message, onSave, onClose }) {
+  const [text, setText] = useState(message.content);
+  const save = async () => {
+    const next = text.trim();
+    if (!next) return;
+    if (next === message.content || (await onSave(message, next))) onClose();
   };
-
-  const handleReactionSelect = (emoji) => {
-    onReact?.(message._id, emoji);
-    setShowReactionPicker(false);
+  const onKeyDown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      save();
+    }
   };
+  return (
+    <>
+      <textarea className="pc-textarea" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} aria-label="Edit message" autoFocus />
+      <div className="pc-actions">
+        <Button size="sm" variant="primary" disabled={!text.trim()} onClick={save}>Save</Button>
+        <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
+      </div>
+    </>
+  );
+}
 
-  const hasUserReacted = (emoji) => {
-    const reaction = message.reactions?.find((r) => r.emoji === emoji);
-    return reaction?.users?.some(
-      (u) => u._id?.toString() === currentUser?._id?.toString()
-    );
-  };
+/** One message. Its actions appear on hover or keyboard focus. */
+export default function MessageItem({ message, first, onEdit, onDelete, onReact, onPin, onMakeTask }) {
+  const { user } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const own = message.sender?._id === user?._id;
+  const html = useMemo(() => formatFullMessage(message.content || "", message.contentFormat || "plain", message.mentions, message.taskMentions), [message]);
+  const notes = [message.isEdited && "Edited", message.isPinned && "Pinned"].filter(Boolean).join(", ");
 
   return (
-    <motion.div
-      className={`group relative flex gap-3 p-3 hover:bg-gray-900/30 rounded-lg transition-colors ${
-        isOwn ? "flex-row-reverse" : ""
-      }`}
-      initial={{ opacity: 0, y: 10, scale: 0.95 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: -10, scale: 0.95 }}
-      transition={{ duration: 0.3, ease: "easeOut" }}
-      onMouseLeave={() => setShowMenu(false)}
-    >
-      {showAvatar && (
-        <Avatar
-          user={message.sender}
-          size="md"
-          showStatus={true}
-          status={message.sender?.status || "offline"}
-        />
-      )}
-      <div className={`flex-1 ${isOwn ? "text-right" : ""}`}>
-        <div
-          className={`flex items-center gap-2 mb-1 ${
-            isOwn ? "justify-end" : ""
-          }`}
-        >
-          {message.isPinned && <Pin className="w-3 h-3 text-blue-500" />}
-          <span className="font-semibold text-white text-sm">
-            {message.sender?.name || "Unknown"}
-          </span>
-          <span className="text-xs text-gray-500">{formattedTime}</span>
-          {message.isEdited && (
-            <span className="text-xs text-gray-500">(edited)</span>
-          )}
-          {/* Message Actions Menu */}
-          {!message.isDeleted && (
-            <div className="relative opacity-0 group-hover:opacity-100 transition-opacity">
-              <motion.button
-                onClick={() => setShowMenu(!showMenu)}
-                className="p-1 rounded hover:bg-gray-800/50"
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.9 }}
-              >
-                <MoreVertical className="w-4 h-4 text-gray-400" />
-              </motion.button>
-              {showMenu && (
-                <motion.div
-                  className={`absolute ${
-                    isOwn ? "right-0" : "left-0"
-                  } top-full mt-1 bg-gray-900 border border-gray-800/50 rounded-lg shadow-xl z-50 min-w-[150px]`}
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                >
-                  {isOwn && (
-                    <>
-                      <button
-                        onClick={() => {
-                          onEdit?.(message);
-                          setShowMenu(false);
-                        }}
-                        className="w-full px-3 py-2 text-left text-sm text-gray-300 hover:bg-gray-800/50 transition-colors flex items-center gap-2"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => {
-                          onDelete?.(message._id);
-                          setShowMenu(false);
-                        }}
-                        className="w-full px-3 py-2 text-left text-sm text-red-400 hover:bg-red-500/10 transition-colors flex items-center gap-2"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                        Delete
-                      </button>
-                    </>
-                  )}
-                  <button
-                    onClick={() => {
-                      onPin?.(message._id);
-                      setShowMenu(false);
-                    }}
-                    className="w-full px-3 py-2 text-left text-sm text-gray-300 hover:bg-gray-800/50 transition-colors flex items-center gap-2"
-                  >
-                    <Pin className="w-4 h-4" />
-                    {message.isPinned ? "Unpin" : "Pin"}
-                  </button>
-                </motion.div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Message Content - Edit Mode */}
-        {isEditing ? (
-          <div className="space-y-2">
-            <textarea
-              value={editContent}
-              onChange={(e) => setEditContent(e.target.value)}
-              className="w-full px-3 py-2 bg-gray-900/50 border border-gray-800/50 rounded-lg text-sm text-white resize-none"
-              rows={3}
-              autoFocus
-            />
-            <div className="flex gap-2 justify-end">
-              <button
-                onClick={onCancelEdit}
-                className="px-3 py-1 text-sm text-gray-400 hover:text-white transition-colors"
-              >
-                Cancel
+    <article className={cn("pc-message", first && "first", message.isPinned && "pinned")}>
+      {first && <Avatar user={message.sender} name={message.sender ? undefined : "Former member"} />}
+      <div className="body">
+        {first && (
+          <header>
+            <b>{message.sender?.name || "Former member"}</b>
+            <time dateTime={message.createdAt}>{formatMessageTime(message.createdAt)}</time>
+          </header>
+        )}
+        {editing ? <EditBox message={message} onSave={onEdit} onClose={() => setEditing(false)} /> : html && <div className="text" dangerouslySetInnerHTML={{ __html: html }} />}
+        {notes && <small className="pc-dim">{notes}</small>}
+        {message.attachments?.map((file, i) => <FilePreviewRenderer key={file._id || i} file={file} variant="chat" />)}
+        {message.reactions?.length > 0 && (
+          <div className="reactions">
+            {message.reactions.map((r) => (
+              <button key={r.emoji} title={r.users?.map((u) => u.name).join(", ")} aria-pressed={Boolean(r.users?.some((u) => u._id === user?._id))} onClick={() => onReact(message, r.emoji)}>
+                {r.emoji} {r.count}
               </button>
-              <button
-                onClick={() => onSaveEdit(message._id, editContent)}
-                className="px-3 py-1 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors"
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        ) : (
-          formattedContent && (
-            <div
-              className={`text-gray-300 text-sm break-words leading-relaxed ${
-                message.isDeleted ? "italic text-gray-500" : ""
-              }`}
-              style={{
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                overflowWrap: "break-word",
-                maxWidth: "65ch", // Limit to ~65 characters per line
-                marginLeft: isOwn ? "auto" : "0",
-                marginRight: isOwn ? "0" : "auto",
-              }}
-              dangerouslySetInnerHTML={{ __html: formattedContent }}
-            />
-          )
-        )}
-
-        {/* Read Receipt */}
-        {isOwn && message.readBy && message.readBy.length > 0 && (
-          <div className="flex items-center gap-1 mt-1 justify-end">
-            <span className="text-xs text-gray-500">Seen</span>
-            <div className="flex -space-x-1">
-              {message.readBy.slice(0, 3).map((reader, idx) => (
-                <div
-                  key={idx}
-                  className="w-4 h-4 rounded-full bg-blue-500 border border-gray-800"
-                  title={reader.name || "Read"}
-                />
-              ))}
-              {message.readBy.length > 3 && (
-                <div className="w-4 h-4 rounded-full bg-gray-600 border border-gray-800 flex items-center justify-center text-xs text-white">
-                  +{message.readBy.length - 3}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {isOwn && (!message.readBy || message.readBy.length === 0) && (
-          <div className="flex items-center gap-1 mt-1 justify-end">
-            <span className="text-xs text-gray-500">Sent</span>
-          </div>
-        )}
-
-        {/* Attachments */}
-        {message.attachments && message.attachments.length > 0 && (
-          <div className="mt-3 space-y-3">
-            {message.attachments.map((attachment, idx) => (
-              <motion.div
-                key={idx}
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-              >
-                <FilePreviewRenderer file={attachment} variant="chat" />
-              </motion.div>
             ))}
           </div>
         )}
-
-        {/* Reactions */}
-        <div
-          className={`flex items-center gap-2 mt-2 flex-wrap ${
-            isOwn ? "justify-end" : ""
-          }`}
-        >
-          {message.reactions && message.reactions.length > 0 && (
-            <>
-              {message.reactions.map((reaction, idx) => {
-                const userReacted = hasUserReacted(reaction.emoji);
-                return (
-                  <motion.button
-                    key={idx}
-                    className={`px-2 py-1 rounded-full text-xs transition-colors flex items-center gap-1 ${
-                      userReacted
-                        ? "bg-blue-600/30 border border-blue-500/50 text-blue-300"
-                        : "bg-gray-800/50 border border-gray-700/50 text-gray-300 hover:bg-gray-800"
-                    }`}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    onClick={() =>
-                      onReact && onReact(message._id, reaction.emoji)
-                    }
-                  >
-                    <span>{reaction.emoji}</span>
-                    <span>{reaction.count}</span>
-                  </motion.button>
-                );
-              })}
-            </>
-          )}
-          {!message.isDeleted && (
-            <motion.button
-              onClick={handleReactionClick}
-              className="p-1.5 rounded-full hover:bg-gray-800/50 text-gray-400 hover:text-white transition-colors opacity-0 group-hover:opacity-100"
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.9 }}
-              title="Add reaction"
-            >
-              <Smile className="w-4 h-4" />
-            </motion.button>
-          )}
-        </div>
       </div>
-      {/* Reaction Picker */}
-      <ReactionPicker
-        isOpen={showReactionPicker}
-        onClose={() => setShowReactionPicker(false)}
-        onSelect={handleReactionSelect}
-        position={reactionPosition}
-      />
-    </motion.div>
-  );
-};
 
-export default MessageItem;
+      {!editing && (
+        <div className="actions">
+          <EmojiPicker label="React" align="right" onSelect={(emoji) => onReact(message, emoji)} />
+          {onMakeTask && message.content && <button className="pc-iconbtn" onClick={() => onMakeTask(message)} aria-label="Make a task" title="Make a task"><SquarePlus size={16} /></button>}
+          <button className="pc-iconbtn" onClick={() => onPin(message)} aria-label={message.isPinned ? "Unpin" : "Pin"}>{message.isPinned ? <PinOff size={16} /> : <Pin size={16} />}</button>
+          {own && Date.now() - new Date(message.createdAt) < EDIT_WINDOW_MS && <button className="pc-iconbtn" onClick={() => setEditing(true)} aria-label="Edit"><Pencil size={16} /></button>}
+          {own && <button className="pc-iconbtn" onClick={() => onDelete(message)} aria-label="Delete"><Trash2 size={16} /></button>}
+        </div>
+      )}
+    </article>
+  );
+}

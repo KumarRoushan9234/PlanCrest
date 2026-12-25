@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertTriangle, Bug, Building, Database, FolderKanban, Folder, Globe, LayoutGrid, Lightbulb, List, Map, Megaphone, Palette, PenTool, Plus, Rocket, Smartphone, Target, Wrench, Zap } from "lucide-react";
+import toast from "react-hot-toast";
+import { FolderKanban, LayoutGrid, List, Plus } from "lucide-react";
 import Layout from "../components/common-afterauth/Layout";
+import { PROJECT_ICONS } from "../components/project/projectLook";
 import { useProject } from "../contexts/ProjectContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { maskId } from "../utils/idMasker";
+import SectionTabs from "../components/shell/SectionTabs";
+import { PROJECT_TABS } from "../components/shell/navConfig";
+import { useTaskChanges } from "../components/task/useOpenTask";
+import { projectService } from "../services";
+import { projectPath } from "../utils/links";
 import { AvatarStack, Badge, Button, Card, EmptyState, PageHead, Progress, SearchBox, Seg, Skeleton, timeAgo } from "../components/ui";
-
-const ICONS = { Folder, Globe, Smartphone, Palette, PenTool, Megaphone, Wrench, Rocket, Lightbulb, Target, Building, Database, Bug, Map, Zap };
 
 const STATUS = {
   active: { label: "Active", tone: "green" },
@@ -21,10 +25,11 @@ const FILTERS = [
   { value: "active", label: "Active" },
   { value: "on_hold", label: "On hold" },
   { value: "completed", label: "Completed" },
+  { value: "archived", label: "Archived" },
 ];
 
 function ProjectMark({ project, size = 36 }) {
-  const Icon = ICONS[project.icon] || FolderKanban;
+  const Icon = PROJECT_ICONS[project.icon] || FolderKanban;
   const color = project.color || "#2563eb";
   return (
     <span className="pc-ico" style={{ width: size, height: size, borderRadius: 9, color, background: `${color}22`, boxShadow: `inset 0 0 0 1px ${color}33` }}>
@@ -36,19 +41,19 @@ function ProjectMark({ project, size = 36 }) {
 function ProjectCard({ project, onOpen }) {
   const status = STATUS[project.status] || STATUS.active;
   return (
-    <button className="pc-card pad hover text-left" style={{ display: "grid", gap: 14, cursor: "pointer", font: "inherit", color: "inherit", textAlign: "left" }} onClick={onOpen}>
+    <button className="pc-card pad hover" style={{ display: "grid", gap: 14, cursor: "pointer", font: "inherit", color: "inherit", textAlign: "left" }} onClick={onOpen}>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
         <ProjectMark project={project} />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <b style={{ fontSize: 14.5, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.name}</b>
+            <b style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.name}</b>
             <span className="pc-mono pc-dim">{project.key}</span>
           </div>
-          <p className="pc-muted" style={{ margin: "3px 0 0", fontSize: 12.5, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", minHeight: 36 }}>
-            {project.description || "No description yet."}
+          <p className="pc-muted" style={{ margin: "3px 0 0", fontSize: 12, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", minHeight: 36 }}>
+            {project.description}
           </p>
         </div>
-        <Badge tone={status.tone}>{status.label}</Badge>
+        {project.status !== "active" && <Badge tone={status.tone}>{status.label}</Badge>}
       </div>
       <div style={{ display: "grid", gap: 6 }}>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--sub)" }}>
@@ -76,7 +81,7 @@ function ProjectRow({ project, onOpen }) {
         <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
           <ProjectMark project={project} size={30} />
           <span>
-            <b style={{ fontWeight: 500 }}>{project.name}</b> <span className="pc-mono pc-dim">{project.key}</span>
+            <button className="pc-plain">{project.name}</button> <span className="pc-mono pc-dim">{project.key}</span>
           </span>
         </span>
       </td>
@@ -84,7 +89,7 @@ function ProjectRow({ project, onOpen }) {
       <td style={{ minWidth: 160 }}>
         <div style={{ display: "grid", gap: 4 }}>
           <Progress value={project.progress ?? 0} />
-          <span className="pc-dim" style={{ fontSize: 11.5 }}>{project.doneCount ?? 0}/{project.taskCount ?? 0} done</span>
+          <span className="pc-dim" style={{ fontSize: 12 }}>{project.doneCount ?? 0}/{project.taskCount ?? 0} done</span>
         </div>
       </td>
       <td>{project.overdueCount > 0 ? <Badge tone="red">{project.overdueCount} overdue</Badge> : <span className="pc-dim">None</span>}</td>
@@ -98,13 +103,27 @@ const Projects = () => {
   const navigate = useNavigate();
   const { projects, loading, fetchWorkspaceProjects } = useProject();
   const { currentWorkspace } = useWorkspace();
+  const workspaceId = currentWorkspace._id;
+  const [archived, setArchived] = useState([]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [view, setView] = useState(() => localStorage.getItem("pc:projectsView") || "grid");
 
+  useTaskChanges(fetchWorkspaceProjects);
+
+  const loadArchived = useCallback(() => projectService.getArchivedProjects(workspaceId).then((r) => setArchived(r.data || [])).catch((e) => toast.error(e?.error || "Couldn't load archived projects")), [workspaceId]);
   useEffect(() => {
-    if (currentWorkspace?._id) fetchWorkspaceProjects();
-  }, [currentWorkspace?._id, fetchWorkspaceProjects]);
+    if (status === "archived") loadArchived();
+  }, [status, loadArchived]);
+  const restore = async (project) => {
+    try {
+      await projectService.restoreProject(project._id);
+      setArchived((l) => l.filter((p) => p._id !== project._id));
+      fetchWorkspaceProjects();
+    } catch (e) {
+      toast.error(e?.error || "Couldn't restore it");
+    }
+  };
 
   useEffect(() => {
     localStorage.setItem("pc:projectsView", view);
@@ -115,15 +134,17 @@ const Projects = () => {
     return projects.filter((p) => (status === "all" || p.status === status) && (!q || `${p.name} ${p.key} ${p.description || ""}`.toLowerCase().includes(q)));
   }, [projects, query, status]);
 
-  const open = (p) => navigate(`/project/${maskId(p._id)}`);
+  const open = (p) => navigate(projectPath(p));
+  const canCreate = currentWorkspace.role !== "client";
   const create = () => window.dispatchEvent(new CustomEvent("pc:modal", { detail: "project" }));
 
   return (
     <Layout>
       <div className="pc-page">
         <PageHead title="Projects">
-          <Button variant="primary" icon={Plus} onClick={create}>New project</Button>
+          {canCreate && <Button variant="primary" icon={Plus} onClick={create}>New project</Button>}
         </PageHead>
+        <SectionTabs tabs={PROJECT_TABS} label="Projects" />
 
         <div className="pc-toolbar">
           <SearchBox value={query} onChange={setQuery} placeholder="Search projects" className="" />
@@ -139,21 +160,25 @@ const Projects = () => {
           />
         </div>
 
-        {loading && projects.length === 0 ? (
+        {status === "archived" ? (
+          <Card>
+            {archived.length === 0 ? <EmptyState icon={FolderKanban} title="Nothing archived" /> : (
+              <ul className="pc-list flush">
+                {archived.map((p) => <li key={p._id} className="pc-row still"><ProjectMark project={p} size={28} /><span className="grow"><b>{p.name}</b></span><Button size="sm" onClick={() => restore(p)}>Restore</Button></li>)}
+              </ul>
+            )}
+          </Card>
+        ) : loading && projects.length === 0 ? (
           <div className="pc-grid pc-cols-3">
             {[0, 1, 2].map((i) => <Skeleton key={i} h={170} />)}
           </div>
         ) : projects.length === 0 ? (
           <Card>
-            <EmptyState icon={FolderKanban} title="No projects yet" action={<Button variant="primary" icon={Plus} onClick={create}>Create your first project</Button>}>
-              Projects hold your boards, tasks and conversations. Start from scratch or pick a template.
-            </EmptyState>
+            <EmptyState icon={FolderKanban} title="No projects yet" action={canCreate && <Button variant="primary" icon={Plus} onClick={create}>New project</Button>} />
           </Card>
         ) : list.length === 0 ? (
           <Card>
-            <EmptyState icon={AlertTriangle} title="No projects match" action={<Button onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</Button>}>
-              Try a different search term or status.
-            </EmptyState>
+            <EmptyState icon={FolderKanban} title="No projects match" action={<Button onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</Button>} />
           </Card>
         ) : view === "grid" ? (
           <div className="pc-grid pc-cols-3">

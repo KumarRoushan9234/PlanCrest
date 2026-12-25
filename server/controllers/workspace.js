@@ -2,24 +2,26 @@ import Workspace from "../models/workspace.js";
 import { getAccessibleProjects } from "../utils/projectAccess.js";
 import { withTaskExtras } from "../utils/taskQueries.js";
 import WorkspaceMember from "../models/workspaceMember.js";
-import WorkspaceInvitation from "../models/workspaceInvitation.js";
 import User from "../models/user.js";
 import Project from "../models/project.js";
 import Task from "../models/task.js";
 import ActivityLog from "../models/activityLog.js";
+import ProjectMember from "../models/projectMember.js";
 import TaskAssignment from "../models/taskAssignment.js";
-import { nanoid } from "nanoid";
-import { sendSimpleEmail } from "../utils/mailService.js";
-import { sendInvitationAcceptedEmail } from "../utils/emailTemplates.js";
+import { leaveChannels } from "../utils/channelHelpers.js";
+import { disconnect } from "../utils/live.js";
+import { cleanFeatureKeys } from "../utils/features.js";
+import { createWorkspaceFor } from "../utils/workspaceFactory.js";
+import { MEMBER_ROLES, joinWorkspace } from "./invitations.js";
 import { updateLastSelectedWorkspace, getLastSelectedItems } from "../utils/lastSelected.js";
-import { createDefaultWorkspaceChannel } from "../utils/channelHelpers.js";
 
 /**
  * Create a new workspace
  */
 export const createWorkspace = async (req, res) => {
   try {
-    const { name, description, companyInfo } = req.body;
+    const { description, companyInfo } = req.body;
+    const name = String(req.body.name || "").trim().slice(0, 100);
     const userId = req.auth._id;
 
     // Validation
@@ -27,43 +29,7 @@ export const createWorkspace = async (req, res) => {
       return res.status(400).json({ error: "Workspace name is required" });
     }
 
-    // Generate unique slug
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + nanoid(6);
-
-    // Create workspace
-    const workspace = new Workspace({
-      name,
-      slug,
-      description,
-      companyInfo,
-      owner: userId,
-    });
-
-    await workspace.save();
-
-    // Add creator as workspace member
-    const workspaceMember = new WorkspaceMember({
-      workspace: workspace._id,
-      user: userId,
-      role: "owner",
-      status: "active",
-      joinedAt: new Date(),
-    });
-    await workspaceMember.save();
-
-    // Create default workspace channel
-    try {
-      await createDefaultWorkspaceChannel(workspace._id, userId);
-    } catch (channelError) {
-      console.error("Error creating default workspace channel:", channelError);
-      // Don't fail workspace creation if channel fails
-    }
-
-    // Update user's last selected workspace
-    await updateLastSelectedWorkspace(userId, {
-      id: workspace._id,
-      name: workspace.name,
-    });
+    const workspace = await createWorkspaceFor(userId, { name, description, companyInfo });
 
     res.status(201).json({
       success: true,
@@ -87,16 +53,17 @@ export const getUserWorkspaces = async (req, res) => {
     const ownedWorkspaces = await Workspace.find({
       owner: userId,
       status: "active",
-    }).select("name slug description logo createdAt");
+    }).select("name slug description logo createdAt settings.disabledFeatures");
 
     // Get workspaces where user is a member
     const memberships = await WorkspaceMember.find({
       user: userId,
       status: "active",
-    }).populate("workspace", "name slug description logo createdAt");
+    }).populate("workspace", "name slug description logo createdAt status settings.disabledFeatures");
 
     const memberWorkspaces = memberships
-      .filter(m => m.workspace)
+      // Owners have a membership record too, but are already listed above
+      .filter(m => m.workspace?.status === "active" && m.role !== "owner" && !ownedWorkspaces.some(w => w._id.equals(m.workspace._id)))
       .map(m => ({
         ...m.workspace.toObject(),
         role: m.role,
@@ -157,7 +124,7 @@ export const getWorkspace = async (req, res) => {
  */
 export const updateWorkspace = async (req, res) => {
   try {
-    const { name, description, companyInfo, logo } = req.body;
+    const { name, description, companyInfo, logo, disabledFeatures } = req.body;
     // Workspace already attached by middleware
     const workspace = req.workspace;
 
@@ -166,6 +133,7 @@ export const updateWorkspace = async (req, res) => {
     if (description !== undefined) workspace.description = description;
     if (companyInfo) workspace.companyInfo = { ...workspace.companyInfo, ...companyInfo };
     if (logo !== undefined) workspace.logo = logo;
+    if (disabledFeatures) workspace.settings.disabledFeatures = cleanFeatureKeys(disabledFeatures);
 
     await workspace.save();
 
@@ -287,48 +255,18 @@ export const addWorkspaceMember = async (req, res) => {
       return res.status(400).json({ error: "User ID and role are required" });
     }
 
-    // Check if user exists
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
-
-    // Check if already a member
-    const existingMember = await WorkspaceMember.findOne({
-      workspace: workspaceId,
-      user: userId,
-    });
-
-    if (existingMember) {
-      if (existingMember.status === "removed") {
-        // Reactivate member
-        existingMember.status = "active";
-        existingMember.role = role;
-        existingMember.joinedAt = new Date();
-        if (customPermissions) existingMember.customPermissions = customPermissions;
-        await existingMember.save();
-
-        return res.json({
-          success: true,
-          message: "Member reactivated successfully",
-          data: existingMember,
-        });
-      }
+    if (!MEMBER_ROLES.includes(role)) return res.status(400).json({ error: "Role must be admin, employee or client" });
+    if (role === "admin" && !req.isWorkspaceOwner) return res.status(403).json({ error: "Only the workspace owner can add admins" });
+    if (!(await User.exists({ _id: userId }))) return res.status(404).json({ error: "User not found" });
+    if (await WorkspaceMember.exists({ workspace: workspaceId, user: userId, status: "active" })) {
       return res.status(400).json({ error: "User is already a workspace member" });
     }
 
-    // Create new member
-    const member = new WorkspaceMember({
-      workspace: workspaceId,
-      user: userId,
-      role,
-      customPermissions,
-      invitedBy: addedBy,
-    });
-
-    await member.save();
-
-    // Populate user data for response
+    const member = await joinWorkspace({ workspaceId, userId, role, invitedBy: addedBy });
+    if (customPermissions) {
+      member.customPermissions = customPermissions;
+      await member.save();
+    }
     await member.populate("user", "name email avatar");
 
     res.status(201).json({
@@ -415,7 +353,14 @@ export const removeWorkspaceMember = async (req, res) => {
 
     // Mark as removed instead of deleting
     member.status = "removed";
+    member.assignedProjects = [];
     await member.save();
+    // Out of its channels and projects too, and out of any tab they have open
+    await Promise.all([
+      leaveChannels({ workspace: workspaceId }, userId),
+      ProjectMember.updateMany({ user: userId, project: { $in: await Project.find({ workspace: workspaceId }).distinct("_id") } }, { status: "removed" }),
+    ]);
+    disconnect(userId, workspaceId);
 
     res.json({
       success: true,
@@ -424,373 +369,6 @@ export const removeWorkspaceMember = async (req, res) => {
   } catch (error) {
     console.error("Error removing workspace member:", error);
     res.status(500).json({ error: "Failed to remove workspace member" });
-  }
-};
-
-/**
- * Cancel a pending invitation
- * DELETE /api/workspaces/:workspaceId/invitations/:invitationId
- */
-export const cancelInvitation = async (req, res) => {
-  try {
-    const invitation = await WorkspaceInvitation.findOneAndUpdate(
-      { _id: req.params.invitationId, workspace: req.params.workspaceId, status: "pending" },
-      { status: "cancelled" },
-      { new: true }
-    );
-    if (!invitation) {
-      return res.status(404).json({ error: "Invitation not found" });
-    }
-    res.json({ success: true, message: "Invitation cancelled" });
-  } catch (error) {
-    console.error("Error cancelling invitation:", error);
-    res.status(500).json({ error: "Failed to cancel invitation" });
-  }
-};
-
-/**
- * Invite user to workspace
- */
-export const inviteToWorkspace = async (req, res) => {
-  try {
-    const { email, role, message } = req.body;
-    const workspaceId = req.params.workspaceId;
-    const invitedBy = req.auth._id;
-    const workspace = req.workspace; // Already fetched
-
-    // Validation
-    if (!email || !role) {
-      return res.status(400).json({ error: "Email and role are required" });
-    }
-
-    // Check if user already exists in workspace
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      const existingMember = await WorkspaceMember.findOne({
-        workspace: workspaceId,
-        user: existingUser._id,
-        status: "active",
-      });
-
-      if (existingMember) {
-        return res.status(400).json({ 
-          error: "User is already a member of this workspace",
-          details: {
-            userName: existingUser.name,
-            userEmail: existingUser.email,
-            role: existingMember.role,
-            joinedAt: existingMember.joinedAt
-          }
-        });
-      }
-    }
-
-    // Check for existing pending invitation
-    const existingInvite = await WorkspaceInvitation.findOne({
-      workspace: workspaceId,
-      email,
-      status: "pending",
-    });
-
-    if (existingInvite) {
-      return res.status(400).json({ 
-        error: "Invitation already sent to this email",
-        details: {
-          sentAt: existingInvite.createdAt,
-          expiresAt: existingInvite.expiresAt,
-          token: existingInvite.token
-        }
-      });
-    }
-
-    // Generate unique token
-    const token = nanoid(32);
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 14); // 14 days expiry
-
-    // Create invitation
-    const invitation = new WorkspaceInvitation({
-      workspace: workspaceId,
-      email,
-      role,
-      message,
-      token,
-      invitedBy,
-      expiresAt,
-    });
-
-    await invitation.save();
-
-    // Send invitation email (non-blocking with timeout)
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const inviteUrl = `${clientUrl}/invite/${token}`;
-    const inviter = await User.findById(invitedBy);
-
-    console.log(`📧 Sending invitation email to: ${email}`);
-    console.log(`📧 Invite URL: ${inviteUrl}`);
-    
-    // Send email asynchronously without blocking the response
-    sendSimpleEmail({
-      to: email,
-      subject: `Invitation to join ${workspace.name}`,
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-          <div style="background: #f8f9fa; padding: 30px; border-radius: 8px;">
-            <h2 style="color: #333; margin-bottom: 20px;">Workspace Invitation</h2>
-            <p style="color: #666; line-height: 1.6;">
-              <strong>${inviter.name}</strong> has invited you to join <strong>${workspace.name}</strong>
-            </p>
-            ${message ? `<p style="color: #666; font-style: italic; background: #e9ecef; padding: 15px; border-radius: 4px; margin: 15px 0;"><em>"${message}"</em></p>` : ''}
-            <p style="color: #666; line-height: 1.6;">
-              You will be joining as: <strong style="color: #6366f1;">${role}</strong>
-            </p>
-            <div style="margin: 30px 0; text-align: center;">
-              <a href="${inviteUrl}" style="background: #6366f1; color: white; padding: 15px 30px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">Accept Invitation</a>
-            </div>
-            <p style="color: #999; font-size: 12px; text-align: center;">
-              This invitation expires in 14 days.
-            </p>
-            <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e9ecef;">
-              <p style="color: #666; font-size: 11px;">
-                If the button doesn't work, copy and paste this link into your browser:<br/>
-                <a href="${inviteUrl}" style="color: #6366f1; word-break: break-all;">${inviteUrl}</a>
-              </p>
-            </div>
-          </div>
-        </div>
-      `,
-      text: `${inviter.name} has invited you to join ${workspace.name}. You will be joining as ${role}. ${message ? `Message: ${message}` : ''} Accept the invitation: ${inviteUrl}`
-    })
-    .then((emailResult) => {
-      if (emailResult.success) {
-        console.log(`✅ Invitation email sent successfully to: ${email}`);
-      } else {
-        console.error(`❌ Failed to send invitation email:`, emailResult.error);
-      }
-    })
-    .catch((emailError) => {
-      console.error(`❌ Email sending error:`, emailError.message);
-      // Don't fail the request if email fails
-    });
-
-    // Return response immediately, don't wait for email
-    res.status(201).json({
-      success: true,
-      message: "Invitation sent successfully",
-      data: { email, role, token, inviteUrl },
-    });
-  } catch (error) {
-    console.error("Error inviting to workspace:", error);
-    res.status(500).json({ error: "Failed to send invitation" });
-  }
-};
-
-/**
- * Get pending invitations
- */
-export const getWorkspaceInvitations = async (req, res) => {
-  try {
-    const workspaceId = req.params.workspaceId;
-
-    const invitations = await WorkspaceInvitation.find({
-      workspace: workspaceId,
-      status: "pending",
-    }).populate("invitedBy", "name email avatar");
-
-    res.json({
-      success: true,
-      message: "Invitations fetched successfully",
-      data: invitations,
-    });
-  } catch (error) {
-    console.error("Error fetching invitations:", error);
-    res.status(500).json({ error: "Failed to fetch invitations" });
-  }
-};
-
-/**
- * Accept or decline invitation
- */
-export const respondToInvitation = async (req, res) => {
-  try {
-    const { token } = req.params;
-    const { action } = req.body; // 'accept' or 'decline'
-    const userId = req.auth._id;
-
-    // Validation
-    if (!action) {
-      return res.status(400).json({ error: "Action is required (accept or decline)" });
-    }
-
-    // Find invitation
-    const invitation = await WorkspaceInvitation.findOne({ token });
-
-    if (!invitation) {
-      return res.status(404).json({ error: "Invitation not found" });
-    }
-
-    if (invitation.status !== "pending") {
-      return res.status(400).json({ 
-        error: `Invitation already ${invitation.status}`,
-        status: invitation.status 
-      });
-    }
-
-    if (new Date() > invitation.expiresAt) {
-      invitation.status = "expired";
-      await invitation.save();
-      return res.status(400).json({ error: "Invitation has expired" });
-    }
-
-    // Verify user email matches invitation
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
-
-    if (user.email !== invitation.email) {
-      return res.status(403).json({ 
-        error: "This invitation is not for you",
-        invitedEmail: invitation.email,
-        yourEmail: user.email
-      });
-    }
-
-    // Verify workspace exists
-    const workspace = await Workspace.findById(invitation.workspace);
-    if (!workspace) {
-      return res.status(404).json({ error: "Workspace not found" });
-    }
-
-    if (action === "accept") {
-      // Check if user is already a member
-      const existingMember = await WorkspaceMember.findOne({
-        workspace: invitation.workspace,
-        user: userId,
-      });
-
-      if (existingMember) {
-        if (existingMember.status === "active") {
-          // Update invitation status but don't create duplicate member
-          invitation.status = "accepted";
-          invitation.acceptedBy = userId;
-          invitation.acceptedAt = new Date();
-          await invitation.save();
-
-          return res.json({
-            success: true,
-            message: "You are already a member of this workspace",
-            data: { 
-              workspaceId: invitation.workspace,
-              workspace: {
-                _id: workspace._id,
-                name: workspace.name,
-                slug: workspace.slug
-              }
-            },
-          });
-        } else if (existingMember.status === "removed") {
-          // Reactivate removed member
-          existingMember.status = "active";
-          existingMember.role = invitation.role;
-          existingMember.joinedAt = new Date();
-          existingMember.invitedBy = invitation.invitedBy;
-          await existingMember.save();
-
-          invitation.status = "accepted";
-          invitation.acceptedBy = userId;
-          invitation.acceptedAt = new Date();
-          await invitation.save();
-
-          return res.json({
-            success: true,
-            message: "Invitation accepted successfully. Your membership has been reactivated.",
-            data: { 
-              workspaceId: invitation.workspace,
-              workspace: {
-                _id: workspace._id,
-                name: workspace.name,
-                slug: workspace.slug
-              },
-              member: existingMember
-            },
-          });
-        }
-      }
-
-      // Create new workspace member
-      const member = new WorkspaceMember({
-        workspace: invitation.workspace,
-        user: userId,
-        role: invitation.role,
-        invitedBy: invitation.invitedBy,
-        status: "active",
-        joinedAt: new Date(),
-      });
-
-      await member.save();
-
-      // Verify member was created
-      const verifyMember = await WorkspaceMember.findById(member._id);
-      if (!verifyMember) {
-        throw new Error("Failed to create workspace member");
-      }
-
-      // Update invitation status
-      invitation.status = "accepted";
-      invitation.acceptedBy = userId;
-      invitation.acceptedAt = new Date();
-      await invitation.save();
-
-      // Populate member data for response
-      await member.populate("user", "name email avatar");
-
-      res.json({
-        success: true,
-        message: "Invitation accepted successfully",
-        data: { 
-          workspaceId: invitation.workspace,
-          workspace: {
-            _id: workspace._id,
-            name: workspace.name,
-            slug: workspace.slug
-          },
-          member: {
-            _id: member._id,
-            role: member.role,
-            joinedAt: member.joinedAt,
-            user: member.user
-          }
-        },
-      });
-    } else if (action === "decline") {
-      invitation.status = "declined";
-      invitation.declinedBy = userId;
-      invitation.declinedAt = new Date();
-      await invitation.save();
-
-      res.json({
-        success: true,
-        message: "Invitation declined",
-        data: {
-          workspace: {
-            _id: workspace._id,
-            name: workspace.name
-          }
-        }
-      });
-    } else {
-      return res.status(400).json({ 
-        error: "Invalid action. Use 'accept' or 'decline'",
-        providedAction: action
-      });
-    }
-  } catch (error) {
-    console.error("Error responding to invitation:", error);
-    res.status(500).json({ 
-      error: "Failed to process invitation",
-      details: error.message 
-    });
   }
 };
 
@@ -810,223 +388,6 @@ export const getLastSelected = async (req, res) => {
   } catch (error) {
     console.error("Error fetching last selected items:", error);
     res.status(500).json({ error: "Failed to fetch last selected items" });
-  }
-};
-
-/**
- * Get invitation details by token (public endpoint)
- */
-export const getInvitationDetails = async (req, res) => {
-  try {
-    const { token } = req.params;
-
-    // Find invitation
-    const invitation = await WorkspaceInvitation.findOne({ token })
-      .populate("workspace", "name description slug")
-      .populate("invitedBy", "name email");
-
-    if (!invitation) {
-      return res.status(404).json({ error: "Invitation not found" });
-    }
-
-    if (invitation.status !== "pending") {
-      return res.status(400).json({ 
-        error: `Invitation already ${invitation.status}`,
-        status: invitation.status 
-      });
-    }
-
-    if (new Date() > invitation.expiresAt) {
-      invitation.status = "expired";
-      await invitation.save();
-      return res.status(400).json({ error: "Invitation has expired" });
-    }
-
-    res.json({
-      success: true,
-      data: {
-        invitation: {
-          _id: invitation._id,
-          email: invitation.email,
-          role: invitation.role,
-          message: invitation.message,
-          expiresAt: invitation.expiresAt,
-          workspace: invitation.workspace,
-          invitedBy: invitation.invitedBy
-        }
-      }
-    });
-  } catch (error) {
-    console.error("Error fetching invitation details:", error);
-    res.status(500).json({ error: "Failed to fetch invitation details" });
-  }
-};
-
-/**
- * Accept invitation by token (public endpoint)
- */
-export const acceptInvitation = async (req, res) => {
-  try {
-    const { token } = req.params;
-    const userId = req.auth._id;
-
-    // Find invitation
-    const invitation = await WorkspaceInvitation.findOne({ token });
-
-    if (!invitation) {
-      return res.status(404).json({ error: "Invitation not found" });
-    }
-
-    if (invitation.status !== "pending") {
-      return res.status(400).json({ 
-        error: `Invitation already ${invitation.status}`,
-        status: invitation.status 
-      });
-    }
-
-    if (new Date() > invitation.expiresAt) {
-      invitation.status = "expired";
-      await invitation.save();
-      return res.status(400).json({ error: "Invitation has expired" });
-    }
-
-    // Verify user email matches invitation
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
-
-    if (user.email !== invitation.email) {
-      return res.status(403).json({ 
-        error: "This invitation is not for you",
-        invitedEmail: invitation.email,
-        yourEmail: user.email
-      });
-    }
-
-    // Verify workspace exists
-    const workspace = await Workspace.findById(invitation.workspace);
-    if (!workspace) {
-      return res.status(404).json({ error: "Workspace not found" });
-    }
-
-    // Check if user is already a member
-    const existingMember = await WorkspaceMember.findOne({
-      workspace: invitation.workspace,
-      user: userId,
-    });
-
-    if (existingMember) {
-      if (existingMember.status === "active") {
-        // Update invitation status but don't create duplicate member
-        invitation.status = "accepted";
-        invitation.acceptedBy = userId;
-        invitation.acceptedAt = new Date();
-        await invitation.save();
-
-        return res.json({
-          success: true,
-          message: "You are already a member of this workspace",
-          data: { 
-            workspaceId: invitation.workspace,
-            workspace: {
-              _id: workspace._id,
-              name: workspace.name,
-              slug: workspace.slug
-            }
-          },
-        });
-      } else if (existingMember.status === "removed") {
-        // Reactivate removed member
-        existingMember.status = "active";
-        existingMember.role = invitation.role;
-        existingMember.joinedAt = new Date();
-        existingMember.invitedBy = invitation.invitedBy;
-        await existingMember.save();
-
-        invitation.status = "accepted";
-        invitation.acceptedBy = userId;
-        invitation.acceptedAt = new Date();
-        await invitation.save();
-
-        return res.json({
-          success: true,
-          message: "Invitation accepted successfully. Your membership has been reactivated.",
-          data: { 
-            workspaceId: invitation.workspace,
-            workspace: {
-              _id: workspace._id,
-              name: workspace.name,
-              slug: workspace.slug
-            },
-            member: existingMember
-          },
-        });
-      }
-    }
-
-    // Create new workspace member
-    const member = new WorkspaceMember({
-      workspace: invitation.workspace,
-      user: userId,
-      role: invitation.role,
-      invitedBy: invitation.invitedBy,
-      status: "active",
-      joinedAt: new Date(),
-    });
-
-    await member.save();
-
-    // Update invitation status
-    invitation.status = "accepted";
-    invitation.acceptedBy = userId;
-    invitation.acceptedAt = new Date();
-    await invitation.save();
-
-    // Update user's last selected workspace
-    await updateLastSelectedWorkspace(userId, {
-      id: workspace._id,
-      name: workspace.name,
-    });
-
-    // Send email notification to workspace owner
-    console.log(`\n📧 Sending invitation acceptance notification to workspace owner`);
-    try {
-      const owner = await User.findById(workspace.owner);
-      if (owner) {
-        await sendInvitationAcceptedEmail({
-          workspace,
-          owner,
-          newMember: user,
-          role: invitation.role,
-        });
-        console.log(`✅ Invitation acceptance email sent to owner: ${owner.email}`);
-      }
-    } catch (emailError) {
-      console.error(`⚠️ Failed to send invitation acceptance email:`, emailError.message);
-      // Don't fail the request if email fails
-    }
-
-    res.json({
-      success: true,
-      message: "Invitation accepted successfully",
-      data: { 
-        workspaceId: invitation.workspace,
-        workspace: {
-          _id: workspace._id,
-          name: workspace.name,
-          slug: workspace.slug
-        },
-        member: {
-          _id: member._id,
-          role: member.role,
-          joinedAt: member.joinedAt
-        }
-      },
-    });
-  } catch (error) {
-    console.error("Error accepting invitation:", error);
-    res.status(500).json({ error: "Failed to accept invitation" });
   }
 };
 
@@ -1136,8 +497,6 @@ export const getWorkspaceOverview = async (req, res) => {
     const { workspaceId } = req.params;
     const userId = req.auth._id;
 
-    console.log(`\n📊 Fetching workspace overview for user: ${userId}`);
-
     // Get workspace first
     const workspace = await Workspace.findById(workspaceId);
     if (!workspace) {
@@ -1225,7 +584,6 @@ export const getWorkspaceOverview = async (req, res) => {
         overview.stats.overdueTasks = overview.tasks.overdue.length;
       }
     } catch (error) {
-      console.log('Tasks not available:', error.message);
     }
 
     // 2. Get user notifications
@@ -1244,7 +602,6 @@ export const getWorkspaceOverview = async (req, res) => {
       overview.notifications.read = notifications.filter(n => n.isRead);
       overview.stats.unreadNotifications = overview.notifications.unread.length;
     } catch (error) {
-      console.log('Notifications not available:', error.message);
     }
 
     // 3. Get recent activities
@@ -1281,10 +638,7 @@ export const getWorkspaceOverview = async (req, res) => {
 
       overview.stats.recentActivities = activities.length;
     } catch (error) {
-      console.log('Activities not available:', error.message);
     }
-
-    console.log(`✅ Overview data fetched successfully`);
 
     res.json({
       success: true,
@@ -1306,9 +660,6 @@ export default {
   addWorkspaceMember,
   updateWorkspaceMember,
   removeWorkspaceMember,
-  inviteToWorkspace,
-  getWorkspaceInvitations,
-  respondToInvitation,
   getLastSelected,
   getWorkspaceTasks,
   getWorkspaceActivity,

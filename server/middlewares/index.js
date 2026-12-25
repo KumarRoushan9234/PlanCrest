@@ -1,4 +1,5 @@
 import { expressjwt } from "express-jwt";
+import User from "../models/user.js";
 
 // Endpoints reachable without a session. Several routers apply requireAuth
 // with router.use() while mounted at /api, so every public path must be
@@ -14,15 +15,27 @@ const PUBLIC_PATHS = [
   "/api/resend-verification",
   "/api/firebase-auth",
   "/api/auth/config",
+  "/api/setup",
+  "/api/demo/sign-in",
+  /^\/api\/welcome\/[^/]+$/,
   /^\/api\/invitations\/details\/[^/]+$/,
   // OAuth redirects and signed webhooks authenticate themselves (state token / HMAC)
   /^\/api\/integrations\/[\w-]+\/callback$/,
   "/api/integrations/github/webhook",
 ];
 
-// EventSource cannot send headers, so the realtime stream is the only
-// endpoint that accepts a token in the query string.
-const QUERY_TOKEN_PATH = /^\/api\/chat\/workspaces\/[^/]+\/events$/;
+/**
+ * Changing a password raises the user's session version, which ends every
+ * session issued before it; deactivating an account ends them all. Several
+ * routers check sign-in on the same request, so the lookup runs once.
+ */
+const isRevoked = async (req, token) => {
+  if (req.account) return false;
+  const user = await User.findById(token.payload._id).select("sessionVersion role deactivatedAt").lean();
+  if (!user || user.deactivatedAt || (user.sessionVersion || 0) !== (token.payload.v || 0)) return true;
+  req.account = user;
+  return false;
+};
 
 export const requireSignin = expressjwt({
   getToken: (req) => {
@@ -32,13 +45,11 @@ export const requireSignin = expressjwt({
     if (req.cookies?.token) {
       return req.cookies.token;
     }
-    if (req.query.token && QUERY_TOKEN_PATH.test(req.originalUrl.split("?")[0])) {
-      return req.query.token;
-    }
     return null;
   },
   secret: process.env.JWT_SECRET,
   algorithms: ["HS256"],
+  isRevoked,
 }).unless({ path: PUBLIC_PATHS });
 
 // Custom error handler for auth middleware
@@ -54,6 +65,10 @@ export const handleAuthError = (err, req, res, next) => {
 
 // Export alias for consistency with new routes
 export const requireAuth = requireSignin;
+
+/** People who manage this installation. It gives no access to workspaces they aren't in. */
+export const requireInstanceAdmin = (req, res, next) =>
+  req.account?.role === "admin" ? next() : res.status(403).json({ error: "Only an admin of this server can do that" });
 
 // Re-export permission middlewares for convenience
 export {

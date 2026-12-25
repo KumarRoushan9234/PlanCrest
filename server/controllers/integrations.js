@@ -1,5 +1,5 @@
 import Connector from "../models/connector.js";
-import { clientUrl } from "../config/env.js";
+import { publicUrl } from "../config/env.js";
 import { HttpError, assertProjectAccess, getWorkspaceAccess } from "../utils/workspaceAccess.js";
 import { CATEGORIES, PROVIDERS, apiBaseUrl, getProvider, isConfigured, missingEnv, redirectUri } from "../integrations/registry.js";
 import { buildAuthUrl, exchangeCode, fetchAccount, isOAuthGroup, signState, verifyState } from "../integrations/oauth.js";
@@ -91,7 +91,7 @@ export const startOAuth = async (req, res) => {
 /** GET /api/integrations/:group/callback : the provider sends the browser back here */
 export const oauthCallback = async (req, res) => {
   const { group } = req.params;
-  const back = (providerId, query) => res.redirect(`${clientUrl}/integrations${providerId ? `/${providerId}` : ""}?${new URLSearchParams(query)}`);
+  const back = (providerId, query) => res.redirect(`${publicUrl()}/integrations${providerId ? `/${providerId}` : ""}?${new URLSearchParams(query)}`);
 
   try {
     if (!isOAuthGroup(group)) return back(null, { error: "Unknown provider" });

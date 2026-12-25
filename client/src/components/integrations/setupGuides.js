@@ -1,32 +1,30 @@
-/** Plain-language setup steps shown when a provider needs server configuration. */
+/** Steps shown to an admin while a service has no keys yet. Keys match server/utils/services.js. */
 export const SETUP_GUIDES = {
-  google: {
-    title: "Create a Google OAuth client",
+  googleApps: {
     steps: [
-      "Open Google Cloud Console → APIs & Services and create (or pick) a project.",
-      "Enable the APIs you need: Google Calendar API, Google Drive API, Gmail API.",
-      "Configure the OAuth consent screen, then create an OAuth client ID of type “Web application”.",
-      "Add the redirect URI shown below under “Authorized redirect URIs”.",
-      "Copy the client ID and secret into server/.env as GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then restart the server.",
+      "In Google Cloud Console, open APIs & Services and create a project.",
+      "Enable the Google Calendar, Google Drive and Gmail APIs.",
+      "Set up the OAuth consent screen, then create an OAuth client ID of type Web application.",
+      "Add the redirect address below to its authorised redirect URIs.",
+      "Paste the client ID and secret here.",
     ],
   },
   github: {
-    title: "Create a GitHub OAuth App",
     steps: [
-      "Open GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.",
-      "Set the callback URL to the redirect URI shown below.",
-      "Generate a client secret and copy both values into server/.env as GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.",
-      "Restart the server. For live webhooks, also set API_PUBLIC_URL to an address GitHub can reach.",
+      "On GitHub, open Settings, Developer settings, OAuth Apps, New OAuth App.",
+      "Use the redirect address below as the callback URL.",
+      "Create a client secret, then paste both values here.",
     ],
   },
   slack: {
-    title: "Create a Slack app (or use a webhook)",
     steps: [
-      "Easiest: create an Incoming Webhook in Slack and paste its URL under “Use a webhook URL”. No server setup needed.",
-      "For the full app: create a Slack app at api.slack.com/apps and add the bot scopes chat:write, chat:write.public, channels:read and groups:read.",
-      "Add the redirect URL shown below, then put the client ID and secret in server/.env as SLACK_CLIENT_ID and SLACK_CLIENT_SECRET.",
+      "Create an app at api.slack.com/apps.",
+      "Add the bot scopes chat:write, chat:write.public, channels:read and groups:read.",
+      "Add the redirect address below under OAuth & Permissions.",
+      "Paste the client ID and secret here.",
     ],
   },
 };
 
-export const GUIDE_FOR = { google_calendar: "google", google_drive: "google", google_meet: "google", gmail: "google", github: "github", slack: "slack" };
+/** Which service each integration needs before anyone can connect it. */
+export const SERVICE_FOR = { google_calendar: "googleApps", google_drive: "googleApps", google_meet: "googleApps", gmail: "googleApps", github: "github", slack: "slack" };

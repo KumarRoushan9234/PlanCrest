@@ -8,6 +8,11 @@ export const initials = (name = "") => {
   return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
 };
 
+const AVATAR_COLORS = ["#2563eb", "#0f766e", "#15803d", "#a14b06", "#b91c4c", "#7c3aed", "#475569"];
+
+/** The same person always gets the same colour, so faces are easy to tell apart without photos. */
+export const avatarColor = (name = "") => AVATAR_COLORS[[...name].reduce((hash, ch) => (hash * 17 + ch.charCodeAt(0)) >>> 0, 0) % AVATAR_COLORS.length];
+
 /** Users store the photo as `avatar.url`, `avatar` (string) or `picture`. */
 export const avatarUrl = (user) => {
   if (!user) return null;
@@ -58,4 +63,23 @@ export const PRIORITY_META = {
   low: { label: "Low", color: "#6c7180" },
   medium: { label: "Medium", color: "#e8a93a" },
   high: { label: "High", color: "#e5675f" },
+};
+
+/** Resolves to false if the browser refused. Plain http pages have no clipboard API, so fall back to the old way. */
+export const copyText = async (text) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = Object.assign(document.createElement("textarea"), { value: text });
+    // Inside the open dialog, or its focus trap would take the focus back
+    const home = document.activeElement?.closest("[role=dialog]") || document.body;
+    const before = document.activeElement;
+    home.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    before?.focus();
+    return ok;
+  }
 };

@@ -1,76 +1,83 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { Trash2, UserMinus, UserPlus } from "lucide-react";
-import { chatService } from "../../../services/chatService";
+import { LogOut, Trash2, UserMinus } from "lucide-react";
+import { useAuth } from "../../../contexts/AuthContext";
 import { useWorkspace } from "../../../contexts/WorkspaceContext";
-import { Avatar, Badge, Button, Field, Modal } from "../../ui";
+import chatService from "../../../services/chatService";
+import { channelName } from "../../../utils/channelName";
+import { Avatar, Badge, Button, Field, Modal, confirm } from "../../ui";
 
-/** Rename a channel, change its topic, manage who is in it, or delete it. */
-export default function ChannelSettingsModal({ isOpen, onClose, channel, currentUserId, onUpdated, onDeleted }) {
-  const { workspaceMembers } = useWorkspace();
-  const [form, setForm] = useState({ name: "", topic: "", description: "" });
+const reason = (error, fallback) => error.response?.data?.message || fallback;
+
+/** Rename a channel, change its topic, manage who is in it, leave or delete it. */
+export default function ChannelSettingsModal({ isOpen, onClose, channel, onUpdated, onGone }) {
+  const { user } = useAuth();
+  const { currentWorkspace, workspaceMembers } = useWorkspace();
+  const [form, setForm] = useState({ name: "", topic: "" });
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState("");
 
   useEffect(() => {
-    if (channel) setForm({ name: channel.name || "", topic: channel.topic || "", description: channel.description || "" });
-  }, [channel]);
-
-  const members = channel?.members || [];
-  const memberIds = useMemo(() => new Set(members.map((m) => m._id)), [members]);
-  const candidates = useMemo(() => workspaceMembers.map((m) => m.user).filter((u) => u && !memberIds.has(u._id)), [workspaceMembers, memberIds]);
-  const direct = channel?.type === "direct" || channel?.category === "direct";
-  const isCreator = String(channel?.createdBy?._id ?? channel?.createdBy) === String(currentUserId);
+    if (!isOpen || !channel) return;
+    setForm({ name: channel.name, topic: channel.topic || "" });
+    setError("");
+    // Only when it opens or another channel is chosen: a live update must not undo typing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, channel?._id]);
 
   if (!channel) return null;
 
-  const save = async (e) => {
-    e?.preventDefault();
-    if (!form.name.trim()) return toast.error("A channel needs a name");
+  const direct = channel.category === "direct";
+  const members = direct ? channel.participants : channel.members;
+  const ids = new Set(members.map((m) => m._id));
+  const candidates = workspaceMembers.map((m) => m.user).filter((u) => u && !ids.has(u._id));
+  const canManage = channel.createdBy?._id === user._id || ["owner", "admin"].includes(currentWorkspace.role);
+  const joined = ids.has(user._id);
+  const canEdit = !direct && (joined || canManage);
+  // The project's own channel is shown under the project's name, and everyone's channel includes everyone
+  const named = !(channel.isDefault && channel.project);
+
+  const save = async () => {
+    if (!form.name.trim()) return setError("A channel needs a name");
     setBusy(true);
     try {
-      const res = await chatService.updateChannel(channel._id, { name: form.name.trim(), topic: form.topic, description: form.description });
-      toast.success("Channel updated");
-      onUpdated(res.data);
+      const { data } = await chatService.updateChannel(channel._id, form);
+      onUpdated(data);
       onClose();
     } catch (err) {
-      toast.error(err?.message || err?.error || "Couldn't update the channel");
+      setError(reason(err, "Couldn't save the channel"));
     } finally {
       setBusy(false);
     }
   };
 
-  const addMember = async () => {
-    if (!adding) return;
+  const changeMembers = async (request, message) => {
     try {
-      await chatService.addMember(channel._id, adding);
-      const user = candidates.find((u) => u._id === adding);
-      onUpdated({ ...channel, members: [...members, user] });
-      setAdding("");
-      toast.success("Member added");
+      onUpdated((await request).data);
     } catch (err) {
-      toast.error(err?.message || "Couldn't add the member");
+      toast.error(reason(err, message));
     }
   };
 
-  const removeMember = async (member) => {
+  const leave = async () => {
+    if (!(await confirm({ title: `Leave ${channelName(channel, user._id)}?`, action: "Leave" }))) return;
     try {
-      await chatService.removeMember(channel._id, member._id);
-      onUpdated({ ...channel, members: members.filter((m) => m._id !== member._id) });
+      await chatService.removeMember(channel._id, user._id);
+      onClose();
+      onGone();
     } catch (err) {
-      toast.error(err?.message || "Couldn't remove the member");
+      toast.error(reason(err, "Couldn't leave the channel"));
     }
   };
 
   const remove = async () => {
-    if (!window.confirm(`Delete #${channel.name}? Its messages will be lost.`)) return;
+    if (!(await confirm({ title: `Delete ${channelName(channel, user._id)}?`, body: "Nobody will be able to open its messages.", action: "Delete channel" }))) return;
     try {
       await chatService.deleteChannel(channel._id);
-      toast.success("Channel deleted");
-      onDeleted(channel._id);
       onClose();
+      onGone();
     } catch (err) {
-      toast.error(err?.message || "Only the channel's creator can delete it");
+      toast.error(reason(err, "Couldn't delete the channel"));
     }
   };
 
@@ -78,46 +85,44 @@ export default function ChannelSettingsModal({ isOpen, onClose, channel, current
     <Modal
       open={isOpen}
       onClose={onClose}
-      title={`${direct ? "Conversation" : `#${channel.name}`} settings`}
+      onSubmit={canEdit ? save : undefined}
+      title={channelName(channel, user._id)}
       footer={
-        <>
-          {!direct && isCreator && !channel.isDefault && <Button variant="danger" icon={Trash2} onClick={remove} style={{ marginRight: "auto" }}>Delete channel</Button>}
-          <Button variant="ghost" onClick={onClose}>Close</Button>
-          {!direct && <Button variant="primary" loading={busy} onClick={save}>Save</Button>}
-        </>
+        canEdit && (
+          <>
+            {canManage && !channel.isDefault && <Button type="button" variant="danger" icon={Trash2} onClick={remove}>Delete</Button>}
+            {joined && !channel.isDefault && !canManage && <Button type="button" icon={LogOut} onClick={leave}>Leave</Button>}
+            <span className="grow" />
+            <Button type="button" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={busy}>Save</Button>
+          </>
+        )
       }
     >
-      {!direct && (
-        <form onSubmit={save} style={{ display: "grid", gap: 14 }}>
-          <Field label="Name"><input className="pc-input" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} maxLength={80} /></Field>
+      {canEdit && (
+        <>
+          {named && <Field label="Name" error={error}><input className="pc-input" value={form.name} onChange={(e) => { setForm((f) => ({ ...f, name: e.target.value })); setError(""); }} maxLength={80} /></Field>}
           <Field label="Topic"><input className="pc-input" value={form.topic} onChange={(e) => setForm((f) => ({ ...f, topic: e.target.value }))} maxLength={200} /></Field>
-          <Field label="Description"><textarea className="pc-textarea" value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} maxLength={500} /></Field>
-          <button type="submit" hidden />
-        </form>
+        </>
       )}
-
-      <div>
-        <div className="pc-label" style={{ marginBottom: 8 }}>Members · {members.length}</div>
-        <ul className="pc-list" style={{ display: "grid", gap: 2, maxHeight: 220, overflowY: "auto" }}>
+      <Field label={`${members.length} ${members.length === 1 ? "person" : "people"}`}>
+        <ul className="pc-list flush short">
           {members.map((m) => (
-            <li key={m._id} className="pc-row" style={{ cursor: "default" }}>
+            <li key={m._id} className="pc-row still">
               <Avatar user={m} size="sm" />
-              <span className="grow"><b>{m.name}</b><small>{m.email}</small></span>
-              {String(channel.createdBy?._id ?? channel.createdBy) === String(m._id) && <Badge>Creator</Badge>}
-              {!direct && m._id !== currentUserId && <button className="pc-btn ghost icon sm" onClick={() => removeMember(m)} aria-label={`Remove ${m.name}`}><UserMinus size={13} /></button>}
+              <span className="grow"><b>{m.name}</b></span>
+              {!direct && channel.createdBy?._id === m._id && <Badge>Creator</Badge>}
+              {canEdit && canManage && m._id !== user._id && <button type="button" className="pc-iconbtn" onClick={() => changeMembers(chatService.removeMember(channel._id, m._id), "Couldn't remove them")} aria-label={`Remove ${m.name}`}><UserMinus size={14} /></button>}
             </li>
           ))}
         </ul>
-        {!direct && candidates.length > 0 && (
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <select className="pc-select" value={adding} onChange={(e) => setAdding(e.target.value)}>
-              <option value="">Add a workspace member…</option>
-              {candidates.map((u) => <option key={u._id} value={u._id}>{u.name}</option>)}
-            </select>
-            <Button icon={UserPlus} disabled={!adding} onClick={addMember}>Add</Button>
-          </div>
+        {canEdit && candidates.length > 0 && (
+          <select className="pc-select" value="" onChange={(e) => changeMembers(chatService.addMember(channel._id, e.target.value), "Couldn't add them")} aria-label="Add someone">
+            <option value="">Add someone</option>
+            {candidates.map((u) => <option key={u._id} value={u._id}>{u.name}</option>)}
+          </select>
         )}
-      </div>
+      </Field>
     </Modal>
   );
 }

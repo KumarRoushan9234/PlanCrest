@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Clock, GitBranch, ListChecks, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { Pause, Play, Plus, Trash2, X } from "lucide-react";
 import { productivityService, formatClock, formatDuration } from "../../services/productivityService";
 import { taskService } from "../../services";
 import { useAuth } from "../../contexts/AuthContext";
-import { maskId } from "../../utils/idMasker";
+import { taskPath } from "../../utils/links";
 import { Avatar, Badge, Button, Card, CardHead, STATUS_META, timeAgo } from "../ui";
 
 const message = (error, fallback) => error?.error || error?.message || fallback;
@@ -70,15 +70,11 @@ export function TimeTracker({ taskId }) {
 
   return (
     <Card>
-      <CardHead icon={Clock} title="Time tracking">
-        <Badge>{formatDuration(total)} total</Badge>
+      <CardHead title="Time">
+        {(running || total > 0) && <span className="pc-dim pc-tabular">{running ? formatClock(elapsed) : formatDuration(total)}</span>}
+        <Button size="sm" variant={running ? "danger" : "ghost"} icon={running ? Pause : Play} onClick={toggle}>{running ? "Stop" : "Start"}</Button>
+        <Button size="sm" variant="ghost" icon={Plus} onClick={() => setManual((m) => ({ ...m, open: !m.open }))}>Log</Button>
       </CardHead>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <Button variant={running ? "danger" : "primary"} icon={running ? Pause : Play} onClick={toggle}>{running ? "Stop" : "Start timer"}</Button>
-        {running && <span className="pc-mono" style={{ fontSize: 15 }}>{formatClock(elapsed)}</span>}
-        <span style={{ flex: 1 }} />
-        <Button size="sm" icon={Plus} onClick={() => setManual((m) => ({ ...m, open: !m.open }))}>Log time</Button>
-      </div>
 
       {manual.open && (
         <form onSubmit={logManual} style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
@@ -147,7 +143,7 @@ export function Dependencies({ taskId, projectId, onChanged }) {
 
   const Row = ({ t, removable }) => (
     <li className="pc-row" style={{ cursor: "default" }}>
-      <Link className="grow pc-link" to={`/project/${maskId(projectId)}/task/${maskId(t._id)}`}><b>{t.taskKey}</b> <small>{t.title}</small></Link>
+      <Link className="grow pc-link" to={taskPath(t, projectId)}><b>{t.taskKey}</b> <small>{t.title}</small></Link>
       <Badge tone={t.status === "done" ? "green" : ""}>{STATUS_META[t.status]?.label || t.status}</Badge>
       {removable && <button className="pc-btn ghost icon sm" onClick={() => remove(t)} aria-label={`Remove ${t.taskKey}`}><X size={13} /></button>}
     </li>
@@ -157,9 +153,9 @@ export function Dependencies({ taskId, projectId, onChanged }) {
 
   return (
     <Card>
-      <CardHead icon={GitBranch} title="Dependencies">
-        {openBlockers > 0 && <Badge tone="red">Blocked by {openBlockers}</Badge>}
-        <Button size="sm" icon={Plus} onClick={openPicker}>Waiting on</Button>
+      <CardHead title="Waiting on">
+        {openBlockers > 0 && <span className="pc-tag red">{openBlockers} open</span>}
+        <Button size="sm" variant="ghost" icon={Plus} onClick={openPicker}>Add</Button>
       </CardHead>
       {choices && (
         <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
@@ -170,8 +166,7 @@ export function Dependencies({ taskId, projectId, onChanged }) {
           <Button variant="primary" disabled={!pick} onClick={add}>Add</Button>
         </div>
       )}
-      {deps && deps.blockedBy.length === 0 && deps.blocking.length === 0 && <p className="pc-muted" style={{ margin: 0 }}>No dependencies. Mark this task as waiting on another to stop it being completed too early.</p>}
-      {deps?.blockedBy.length > 0 && (<><div className="pc-label">Waiting on</div><ul className="pc-list" style={{ margin: "4px -8px 8px" }}>{deps.blockedBy.map((t) => <Row key={t._id} t={t} removable />)}</ul></>)}
+      {deps?.blockedBy.length > 0 && (<ul className="pc-list flush">{deps.blockedBy.map((t) => <Row key={t._id} t={t} removable />)}</ul>)}
       {deps?.blocking.length > 0 && (<><div className="pc-label">Blocking</div><ul className="pc-list" style={{ margin: "4px -8px 0" }}>{deps.blocking.map((t) => <Row key={t._id} t={t} />)}</ul></>)}
     </Card>
   );
@@ -196,13 +191,13 @@ export function RepeatSetting({ task, onChanged }) {
       {frequency !== "none" && (
         <>
           <span className="pc-dim">every</span>
-          <input type="number" min={1} max={365} className="pc-input" style={{ width: 56, height: 30 }} value={interval} aria-label="Repeat interval"
+          <input type="number" min={1} max={365} className="pc-bare" style={{ width: 48 }} value={interval} aria-label="Repeat interval"
             onChange={(e) => setIntervalValue(e.target.value)} onBlur={() => save(frequency, Math.max(1, Number(interval) || 1))} />
         </>
       )}
-      <select className="pc-select" style={{ height: 30 }} value={frequency} aria-label="Repeat"
+      <select className="pc-bare" value={frequency} aria-label="Repeat"
         onChange={(e) => { setFrequency(e.target.value); save(e.target.value, Math.max(1, Number(interval) || 1)); }}>
-        <option value="none">Doesn't repeat</option>
+        <option value="none">Never</option>
         <option value="daily">{Number(interval) === 1 ? "day" : "days"}</option>
         <option value="weekly">{Number(interval) === 1 ? "week" : "weeks"}</option>
         <option value="monthly">{Number(interval) === 1 ? "month" : "months"}</option>
@@ -232,9 +227,7 @@ export function CustomFields({ task, project, onChanged }) {
   };
 
   return (
-    <Card>
-      <CardHead icon={ListChecks} title="Custom fields" />
-      <div style={{ display: "grid", gap: 8 }}>
+    <>
         {defs.map((d) => {
           const value = values[d.key] ?? (d.type === "checkbox" ? false : "");
           const set = (v, commit = true) => {
@@ -242,24 +235,23 @@ export function CustomFields({ task, project, onChanged }) {
             if (commit) save(d.key, v);
           };
           return (
-            <div key={d.key} style={{ display: "grid", gridTemplateColumns: "92px minmax(0, 1fr)", alignItems: "center", gap: 10 }}>
-              <span className="pc-dim" style={{ fontSize: 12.5 }} title={d.name}>{d.name}</span>
-              {d.type === "checkbox" ? (
+            <div key={d.key} className="pc-prop">
+              <span title={d.name}>{d.name}</span>
+              <div>{d.type === "checkbox" ? (
                 <label className="pc-check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => set(e.target.checked)} /> Yes</label>
               ) : d.type === "select" ? (
                 <select className="pc-select" style={{ height: 30 }} value={value} onChange={(e) => set(e.target.value)}>
-                  <option value="">—</option>
+                  <option value="">None</option>
                   {d.options.map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
               ) : (
                 <input className="pc-input" style={{ height: 30 }} type={d.type === "number" ? "number" : d.type === "date" ? "date" : d.type === "url" ? "url" : "text"}
                   value={d.type === "date" && value ? String(value).slice(0, 10) : value}
                   onChange={(e) => set(e.target.value, d.type === "date")} onBlur={(e) => d.type !== "date" && save(d.key, e.target.value)} />
-              )}
+              )}</div>
             </div>
           );
         })}
-      </div>
-    </Card>
+    </>
   );
 }

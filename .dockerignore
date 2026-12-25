@@ -1,0 +1,15 @@
+.git
+.github
+.claude
+docs
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+**/config.local.json
+server/data
+server/public
+server/tests
+**/*.gz
+**/*.log

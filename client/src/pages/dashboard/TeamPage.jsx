@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { Mail, Trash2, UserPlus, Users } from "lucide-react";
 import { Layout } from "../../components/common-afterauth";
-import TeamNav from "../../components/shell/TeamNav";
+import SectionTabs from "../../components/shell/SectionTabs";
+import { TEAM_TABS } from "../../components/shell/navConfig";
 import { useAuth } from "../../contexts/AuthContext";
 import { useWorkspace } from "../../contexts/WorkspaceContext";
+import { useFeatures } from "../../hooks/useFeatures";
 import { taskService, workspaceService } from "../../services";
-import { Avatar, Badge, Button, Card, CardHead, EmptyState, PageHead, SearchBox, Seg, Skeleton, formatDate, num } from "../../components/ui";
+import { Avatar, Badge, Button, Card, CardHead, CopyButton, EmptyState, PageHead, SearchBox, Seg, Skeleton, formatDate, num, confirm } from "../../components/ui";
 
 const ROLE_TONE = { owner: "lav", admin: "blue", employee: "", client: "amber" };
 const ROLE_LABEL = { owner: "Owner", admin: "Admin", employee: "Member", client: "Client" };
@@ -20,6 +22,7 @@ const ROLE_FILTERS = [
 const TeamPage = () => {
   const { user } = useAuth();
   const { currentWorkspace, fetchWorkspaceMembers } = useWorkspace();
+  const has = useFeatures();
   const [members, setMembers] = useState(null);
   const [invites, setInvites] = useState([]);
   const [tasks, setTasks] = useState([]);
@@ -34,14 +37,14 @@ const TeamPage = () => {
   const load = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const [m, t] = await Promise.all([workspaceService.getWorkspaceMembers(workspaceId), taskService.getWorkspaceTasks(workspaceId)]);
+      const [m, t] = await Promise.all([workspaceService.getWorkspaceMembers(workspaceId), has("projects") ? taskService.getWorkspaceTasks(workspaceId) : { data: [] }]);
       setMembers(m.data || []);
       setTasks(t.data || []);
     } catch (e) {
       toast.error(e?.error || "Couldn't load the team");
       setMembers([]);
     }
-  }, [workspaceId]);
+  }, [workspaceId, has]);
 
   useEffect(() => {
     setMembers(null);
@@ -49,8 +52,11 @@ const TeamPage = () => {
   }, [load]);
 
   useEffect(() => {
-    if (!workspaceId || !canManage) return;
-    workspaceService.getWorkspaceInvitations(workspaceId).then((r) => setInvites(r.data || [])).catch(() => setInvites([]));
+    if (!workspaceId || !canManage) return undefined;
+    const loadInvites = () => workspaceService.getWorkspaceInvitations(workspaceId).then((r) => setInvites(r.data || [])).catch(() => setInvites([]));
+    loadInvites();
+    window.addEventListener("pc:invited", loadInvites);
+    return () => window.removeEventListener("pc:invited", loadInvites);
   }, [workspaceId, canManage]);
 
   // Real workload per person, from the tasks they can see
@@ -77,7 +83,6 @@ const TeamPage = () => {
     setMembers((list) => list.map((m) => (m.user._id === member.user._id ? { ...m, role: next } : m)));
     try {
       await workspaceService.updateWorkspaceMember(workspaceId, member.user._id, { role: next });
-      toast.success("Role updated");
     } catch (e) {
       setMembers(previous);
       toast.error(e?.error || "Couldn't change the role");
@@ -85,12 +90,11 @@ const TeamPage = () => {
   };
 
   const remove = async (member) => {
-    if (!window.confirm(`Remove ${member.user.name} from ${currentWorkspace.name}?`)) return;
+    if (!(await confirm({ title: `Remove ${member.user.name} from ${currentWorkspace.name}?`, body: "They lose access straight away. Their work stays.", action: "Remove" }))) return;
     try {
       await workspaceService.removeWorkspaceMember(workspaceId, member.user._id);
       setMembers((list) => list.filter((m) => m.user._id !== member.user._id));
       fetchWorkspaceMembers?.(workspaceId);
-      toast.success("Member removed");
     } catch (e) {
       toast.error(e?.error || "Couldn't remove the member");
     }
@@ -100,7 +104,6 @@ const TeamPage = () => {
     try {
       await workspaceService.cancelInvitation(workspaceId, invite._id);
       setInvites((list) => list.filter((i) => i._id !== invite._id));
-      toast.success("Invitation cancelled");
     } catch (e) {
       toast.error(e?.error || "Couldn't cancel the invitation");
     }
@@ -111,10 +114,10 @@ const TeamPage = () => {
   return (
     <Layout>
       <div className="pc-page">
-        <TeamNav />
         <PageHead title="Team">
           {canManage && <Button variant="primary" icon={UserPlus} onClick={invite}>Invite people</Button>}
         </PageHead>
+        <SectionTabs tabs={TEAM_TABS} label="Team" />
 
         <div className="pc-toolbar">
           <SearchBox value={query} onChange={setQuery} placeholder="Search by name or email" />
@@ -130,7 +133,7 @@ const TeamPage = () => {
             <div className="pc-table-wrap">
               <table className="pc-table">
                 <thead>
-                  <tr><th>Person</th><th>Role</th><th>Open tasks</th><th>Done</th><th>Projects</th><th>Joined</th><th className="r" /></tr>
+                  <tr><th>Person</th><th>Role</th>{has("projects") && <><th>Open tasks</th><th>Done</th><th>Projects</th></>}<th>Joined</th><th className="r" /></tr>
                 </thead>
                 <tbody>
                   {visible.map((m) => {
@@ -158,10 +161,12 @@ const TeamPage = () => {
                             <Badge tone={ROLE_TONE[m.role]}>{ROLE_LABEL[m.role] ?? m.role}</Badge>
                           )}
                         </td>
+                        {has("projects") && <>
                         <td className="pc-tabular">{num(w.open)}</td>
                         <td className="pc-tabular">{num(w.done)}</td>
-                        <td className="pc-muted" title={(m.projects || []).map((p) => p.name).join(", ")}>{(m.projects || []).length || "–"}</td>
-                        <td className="pc-dim">{m.joinedAt ? formatDate(m.joinedAt, { month: "short", day: "numeric", year: "numeric" }) : ""}</td>
+                        <td className="pc-muted" title={(m.projects || []).map((p) => p.name).join(", ")}>{(m.projects || []).length}</td>
+                        </>}
+                        <td className="pc-dim" style={{ whiteSpace: "nowrap" }}>{m.joinedAt ? formatDate(m.joinedAt, { month: "short", day: "numeric", year: "numeric" }) : ""}</td>
                         <td className="r">
                           {canManage && !locked && (
                             <button className="pc-btn ghost icon sm" onClick={() => remove(m)} aria-label={`Remove ${m.user.name}`}><Trash2 size={14} /></button>
@@ -189,7 +194,7 @@ const TeamPage = () => {
                       <td><Badge tone={ROLE_TONE[i.role]}>{ROLE_LABEL[i.role] ?? i.role}</Badge></td>
                       <td className="pc-muted">{i.invitedBy?.name}</td>
                       <td className="pc-dim">{i.expiresAt ? formatDate(i.expiresAt) : ""}</td>
-                      <td className="r"><Button size="sm" variant="ghost" onClick={() => cancelInvite(i)}>Cancel</Button></td>
+                      <td className="r"><span className="pc-actions">{i.inviteUrl && <CopyButton text={i.inviteUrl} label="Copy link" />}<Button size="sm" variant="ghost" onClick={() => cancelInvite(i)}>Cancel</Button></span></td>
                     </tr>
                   ))}
                 </tbody>

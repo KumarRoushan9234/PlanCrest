@@ -1,120 +1,59 @@
-import React, { useEffect, useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import MessageItem from "./MessageItem";
-import { EmptyState, LoadingState } from "../shared/index";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import { formatDateSeparator, isSameDay } from "../../../utils/dateFormatter";
+import { Button, EmptyState, Skeleton } from "../../ui";
+import MessageItem from "./MessageItem";
 
-/**
- * Message List Component
- * Container for messages with auto-scroll
- */
-const MessageList = ({
-  messages = [],
-  currentUserId,
-  loading = false,
-  onEdit,
-  onDelete,
-  onReact,
-  onPin,
-  editingMessageId,
-  editContent,
-  setEditContent,
-  onSaveEdit,
-  onCancelEdit,
-}) => {
-  const messagesEndRef = useRef(null);
-  const prevMessagesLength = useRef(0);
+const GROUP_MS = 5 * 60 * 1000;
+const NEAR_END_PX = 160;
 
-  // Auto-scroll to bottom on new messages
-  useEffect(() => {
-    if (messages.length > prevMessagesLength.current) {
-      setTimeout(() => {
-        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-      }, 100);
-    }
-    prevMessagesLength.current = messages.length;
-  }, [messages.length]);
+const Loading = () => (
+  <div style={{ display: "grid", gap: 24, padding: 8 }} role="status" aria-label="Loading messages">
+    {[60, 40, 70, 50].map((width) => <div key={width} style={{ display: "grid", gap: 8 }}><Skeleton h={12} w={120} /><Skeleton h={12} w={`${width}%`} /></div>)}
+  </div>
+);
 
-  if (loading && messages.length === 0) {
-    return (
-      <div className="flex-1 overflow-y-auto p-4">
-        <LoadingState type="skeleton" count={5} />
-      </div>
-    );
-  }
+/** The scrolling conversation. Follows new messages only when already reading the latest ones. */
+export default function MessageList({ messages, status, onRetry, currentUserId, actions }) {
+  const scroller = useRef(null);
+  const atEnd = useRef(true);
+  const last = messages.at(-1);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && (atEnd.current || last?.sender?._id === currentUserId)) el.scrollTop = el.scrollHeight;
+  }, [last?._id, last?.sender?._id, last?.reactions?.length, currentUserId]);
 
   if (messages.length === 0) {
     return (
-      <div className="flex-1 overflow-y-auto">
-        <EmptyState
-          title="No messages yet"
-          description="Start the conversation below"
-        />
+      <div className="pc-messages">
+        {status === "loading" ? <Loading /> : status === "failed" ? <EmptyState title="Couldn't load messages" action={<Button onClick={onRetry}>Try again</Button>} /> : <EmptyState title="No messages yet" />}
       </div>
     );
   }
 
   return (
     <div
-      className="p-4 space-y-1"
-      style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+      className="pc-messages"
+      ref={scroller}
+      tabIndex={0}
+      role="log"
+      aria-label="Messages"
+      onScroll={(e) => {
+        const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+        atEnd.current = scrollHeight - scrollTop - clientHeight < NEAR_END_PX;
+      }}
     >
-      <style>{`
-        div::-webkit-scrollbar {
-          display: none;
-        }
-      `}</style>
-      <AnimatePresence>
-        {messages.map((message, index) => {
-          const prevMessage = index > 0 ? messages[index - 1] : null;
-          const showDateSeparator =
-            !prevMessage ||
-            !isSameDay(message.createdAt, prevMessage.createdAt);
-          const showAvatar =
-            !prevMessage ||
-            !prevMessage.sender ||
-            !message.sender ||
-            prevMessage.sender._id?.toString() !==
-              message.sender._id?.toString() ||
-            new Date(message.createdAt) - new Date(prevMessage.createdAt) >
-              300000; // 5 minutes
-
-          return (
-            <React.Fragment key={message._id}>
-              {showDateSeparator && (
-                <motion.div
-                  className="flex items-center justify-center my-4"
-                  initial={{ opacity: 0, scale: 0.8 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                >
-                  <span className="text-xs text-gray-500 bg-gray-900/50 px-3 py-1 rounded-full border border-gray-800/50">
-                    {formatDateSeparator(message.createdAt)}
-                  </span>
-                </motion.div>
-              )}
-              <MessageItem
-                message={message}
-                isOwn={
-                  message.sender?._id?.toString() === currentUserId?.toString()
-                }
-                showAvatar={showAvatar}
-                onEdit={onEdit}
-                onDelete={onDelete}
-                onReact={onReact}
-                onPin={onPin}
-                editingMessageId={editingMessageId}
-                editContent={editContent}
-                setEditContent={setEditContent}
-                onSaveEdit={onSaveEdit}
-                onCancelEdit={onCancelEdit}
-              />
-            </React.Fragment>
-          );
-        })}
-      </AnimatePresence>
-      <div ref={messagesEndRef} />
+      {messages.map((message, i) => {
+        const previous = messages[i - 1];
+        const newDay = !previous || !isSameDay(message.createdAt, previous.createdAt);
+        const first = newDay || !message.sender || previous.sender?._id !== message.sender._id || new Date(message.createdAt) - new Date(previous.createdAt) > GROUP_MS;
+        return (
+          <Fragment key={message._id}>
+            {newDay && <div className="day">{formatDateSeparator(message.createdAt)}</div>}
+            <MessageItem message={message} first={first} {...actions} />
+          </Fragment>
+        );
+      })}
     </div>
   );
-};
-
-export default MessageList;
+}

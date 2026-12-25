@@ -4,6 +4,8 @@ import mongoose from "mongoose";
 import request from "supertest";
 import { MongoMemoryServer } from "mongodb-memory-server";
 
+// Required by config/env.js; the tests connect to an in-memory server instead
+process.env.DATABASE = "mongodb://unused.invalid/plancrest";
 process.env.JWT_SECRET = "test-secret-test-secret-test-secret-1234";
 process.env.NODE_ENV = "test";
 process.env.EMAIL_USER = "";

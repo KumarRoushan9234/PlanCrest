@@ -1,25 +1,29 @@
-import React from "react";
-import { Navigate } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
-import { AuthLoader } from "./loaders";
+import { forgetNext, rememberNext } from "../utils/redirect";
+import FullPageLoader from "./FullPageLoader";
+import Unreachable from "./Unreachable";
 import WorkspaceGuard from "./WorkspaceGuard";
 
-const ProtectedRoute = ({ children, requireAdmin = false }) => {
-  const { user, isAuthenticated, loading } = useAuth();
+export default function ProtectedRoute() {
+  const { isAuthenticated, loading, unreachable, checkAuthStatus } = useAuth();
+  const { pathname, search } = useLocation();
+  const wasSignedIn = useRef(false);
 
-  if (loading) {
-    return <AuthLoader fullScreen text="Verifying access..." />;
-  }
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    wasSignedIn.current = true;
+    forgetNext();
+  }, [isAuthenticated]);
 
+  if (loading) return <FullPageLoader />;
+  if (unreachable) return <Unreachable onRetry={checkAuthStatus} />;
   if (!isAuthenticated) {
+    // Come back to this page after signing in, so links from emails work. After signing out,
+    // don't: the next person here may be someone else.
+    if (!wasSignedIn.current && pathname !== "/dashboard") rememberNext(pathname + search);
     return <Navigate to="/login" replace />;
   }
-
-  if (requireAdmin && !user?.role?.includes("admin")) {
-    return <Navigate to="/dashboard" replace />;
-  }
-
-  return <WorkspaceGuard>{children}</WorkspaceGuard>;
-};
-
-export default ProtectedRoute;
+  return <WorkspaceGuard><Outlet /></WorkspaceGuard>;
+}

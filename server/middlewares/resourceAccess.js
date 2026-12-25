@@ -10,6 +10,8 @@ import Attachment from "../models/attachment.js";
 import CalendarEvent from "../models/calendarEvent.js";
 import ChatChannel from "../models/chatChannel.js";
 import ChatMessage from "../models/chatMessage.js";
+import ChatThread from "../models/chatThread.js";
+import { canOpenChannel, channelPeople, threadReaders } from "../utils/chatHelpers.js";
 import { requireProjectAccess, requireWorkspaceMember } from "./permissions.js";
 
 /*
@@ -108,35 +110,26 @@ export const requireChannelWorkspaceAccess = workspaceAccessVia((req) =>
   field(ChatChannel, req.params.channelId, "workspace")
 );
 
-export const requireMessageWorkspaceAccess = workspaceAccessVia(async (req) => {
-  const channelId = await field(ChatMessage, req.params.messageId, "channel");
-  return channelId ? field(ChatChannel, channelId, "workspace") : null;
-});
-
-/**
- * Message-level operations (reactions, pins) also require that the user can
- * see the channel: public channels are visible to all workspace members,
- * everything else only to its members/participants.
- */
-export const requireMessageChannelAccess = async (req, res, next) => {
+/** Changing a message takes being able to read it, in its channel or its task's discussion. */
+export const requireMessageAccess = async (req, res, next) => {
   try {
     const { messageId } = req.params;
-    if (!mongoose.isValidObjectId(messageId)) return notFound(res);
-    const message = await ChatMessage.findById(messageId).select("channel").lean();
+    const message = mongoose.isValidObjectId(messageId) && (await ChatMessage.findById(messageId).select("channel thread").lean());
     if (!message) return notFound(res);
-    const channel = await ChatChannel.findById(message.channel)
-      .select("type members participants workspace")
-      .lean();
-    if (!channel) return notFound(res);
-
-    const userId = req.auth._id.toString();
-    const isMember = [...(channel.members || []), ...(channel.participants || [])].some(
-      (id) => id?.toString() === userId
-    );
-    if (channel.type !== "public" && !isMember) {
-      return res.status(403).json({ error: "Not authorized to access this channel" });
+    if (message.thread) {
+      const thread = await ChatThread.findById(message.thread).select("project task").lean();
+      if (!thread) return notFound(res);
+      req.scopedProjectId = String(thread.project);
+      req.messageTask = String(thread.task);
+      return requireProjectAccess(req, res, async () => {
+        req.messageReaders = await threadReaders(req.project);
+        next();
+      });
     }
-    req.scopedWorkspaceId = channel.workspace.toString();
+    const channel = await ChatChannel.findById(message.channel).lean();
+    if (!(await canOpenChannel(channel, req.auth._id))) return notFound(res);
+    req.scopedWorkspaceId = String(channel.workspace);
+    req.messageReaders = channelPeople(channel);
     return requireWorkspaceMember(req, res, next);
   } catch (error) {
     next(error);

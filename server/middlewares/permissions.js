@@ -2,7 +2,14 @@ import WorkspaceMember from "../models/workspaceMember.js";
 import ProjectMember from "../models/projectMember.js";
 import Workspace from "../models/workspace.js";
 import Project from "../models/project.js";
-import User from "../models/user.js";
+import { isFeatureOn } from "../utils/instance.js";
+
+/** A workspace can switch off features its members don't need, on top of the installation's own choice. */
+const featureIsOff = (req, res, workspace) => {
+  if ((req.features || []).every((key) => isFeatureOn(key, workspace))) return false;
+  res.status(404).json({ error: "This feature is turned off in this workspace", code: "FEATURE_OFF" });
+  return true;
+};
 
 /**
  * Check if user is a member of the workspace and attach workspace data
@@ -17,6 +24,7 @@ export const requireWorkspaceMember = async (req, res, next) => {
     if (!workspace) {
       return res.status(404).json({ error: "Workspace not found" });
     }
+    if (featureIsOff(req, res, workspace)) return;
 
     // Check if user is owner (no DB call needed for membership)
     if (workspace.owner.toString() === userId.toString()) {
@@ -79,6 +87,7 @@ export const requireWorkspaceAdmin = async (req, res, next) => {
     if (!workspace) {
       return res.status(404).json({ error: "Workspace not found" });
     }
+    if (featureIsOff(req, res, workspace)) return;
 
     // Check if owner
     if (workspace.owner.toString() === userId.toString()) {
@@ -122,6 +131,7 @@ export const requireProjectAccess = async (req, res, next) => {
     if (!project) {
       return res.status(404).json({ error: "Project not found" });
     }
+    if (featureIsOff(req, res, project.workspace)) return;
 
     // Check workspace membership first (reuse if already fetched)
     let workspaceMember = req.workspaceMember;
@@ -230,6 +240,11 @@ export const canCreateTask = async (req, res, next) => {
     if (req.isWorkspaceOwner || 
         (req.workspaceMember && req.workspaceMember.role === "admin")) {
       return next();
+    }
+
+    // Viewers on a project can read but not add to it
+    if (req.projectMember?.role === "viewer") {
+      return res.status(403).json({ error: "Access denied. You have view-only access to this project." });
     }
 
     // Check employee permissions
